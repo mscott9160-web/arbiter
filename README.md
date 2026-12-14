@@ -10,7 +10,7 @@ The repository currently contains the first contract slice:
 - Ledger event contract in `schemas/ledger-event.schema.json`
 - Executable contract checks in `scripts/contract_check.py`
 - Java 21 Spring Boot gateway skeleton in `gateway/`
-- Deterministic fake provider for non-streaming `/v1/chat/completions`
+- Deterministic fake provider plus real OpenAI-compatible and Anthropic adapters
 - SSE token streaming with TTFT and total-latency metrics
 - Typed token cost calculator with fail-closed unknown-model behavior
 - Asynchronous batched ledger writer with retry and store-owned idempotency
@@ -20,7 +20,37 @@ The repository currently contains the first contract slice:
 - Opt-in cosine semantic-cache adapter with deterministic demo embeddings
 - Cache-poisoning threshold evaluation generated at `bench/cache_precision.json`
 - Offline smoke check in `scripts/smoke.py`
+- Config-driven small/medium/large routing with provider fallback, and per-tenant API key auth
 - Pricing values intentionally omitted until human-reviewed source evidence is supplied
+
+## Providers, routing, and auth
+
+The gateway speaks the OpenAI Chat Completions API, so existing OpenAI SDK clients work by changing `base_url` and `api_key`.
+
+**Providers.** Configure them in `arbiter.yml` (copy `config/arbiter.example.yml`, or set `ARBITER_CONFIG_FILE`). Supported types:
+
+- `openai-compatible`: OpenAI and anything that implements its API (Ollama, vLLM, Groq, OpenRouter, Together, Gemini's compatible endpoint)
+- `anthropic`: the Anthropic Messages API, translated from OpenAI-style requests
+- `fake`: deterministic offline responses (the default when no providers are configured, with a startup warning)
+
+**Routing.** Clients choose with the `model` field:
+
+| `model` | Behavior |
+| --- | --- |
+| `auto` | Classifier complexity picks `small`, `medium`, or `large`; `route_up` bumps one tier; `x_arbiter.min_quality_tier` (`standard`, `high`, `critical`) sets a floor |
+| `small` / `medium` / `large` | That tier directly |
+| `provider/model` | Pinned to one target, no routing or fallback |
+
+Each tier is an ordered list of targets. The gateway falls back to the next target only on retryable failures (timeouts, connection errors, 408, 409, 429, 5xx). Client errors such as an oversized prompt return `400` without trying other targets. Streams fall back only before the first token, so a response never mixes two models. Responses carry `x-arbiter-tier`, `x-arbiter-provider`, `x-arbiter-model`, and `x-arbiter-fallback-from` when a fallback happened; streams report the serving provider, model, and token usage in the final `arbiter_metrics` event.
+
+**Auth.** Auth is on by default and the gateway refuses to start without keys. Set `ARBITER_API_KEYS=tenant:key[,tenant:key]` with keys of at least 24 characters (`openssl rand -hex 24`). Clients send `Authorization: Bearer <key>`. The tenant bound to the key scopes caching and attribution; any `x_arbiter.tenant_id` in the request body is ignored when auth is on. `/health` stays open. Use `ARBITER_AUTH_ENABLED=false` only for local development.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="<your arbiter key>")
+reply = client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "hi"}])
+```
 
 ## Local validation
 

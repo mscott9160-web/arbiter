@@ -6,3 +6,6 @@ __pycache__/
 !.env.example
 *.log
 **/target/
+
+# Local gateway config (copy of config/arbiter.example.yml)
+/arbiter.yml
