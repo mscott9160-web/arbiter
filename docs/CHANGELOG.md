@@ -20,3 +20,8 @@
 - 2026-12-14: Added per-tenant bearer API key auth, on by default; the key's tenant now scopes caching instead of the request body.
 - 2026-12-14: Fixed malformed SSE output (double `data:` prefixes) that broke OpenAI SDK streaming clients; moved blocking request work off the Netty event loop.
 - 2026-12-14: Fixed the packaged gateway failing to start without a datasource URL; it now reads ARBITER_POSTGRES_* settings.
+- 2026-12-14: Wired the request ledger: every served request (cache hits and streams included) is recorded through a bounded async writer that flushes on shutdown; Flyway now applies ledger/migrations at startup.
+- 2026-12-14: Added verified-only pricing (ARBITER_PRICING_FILE) with per-request cost, a premium-model baseline, and savings; unknown rates are recorded as unpriced.
+- 2026-12-14: Added GET /v1/usage with tenant-scoped totals grouped by model, tier, provider, or day.
+- 2026-12-14: x-arbiter-request-id must now be a UUID (the ledger key); YAML pricing dates are read in UTC.
+- 2026-12-14: CI now runs the Postgres ledger tests against a pgvector service and runs the contract check.

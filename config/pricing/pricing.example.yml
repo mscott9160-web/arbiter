@@ -1,0 +1,27 @@
+# Human-reviewed model pricing for Arbiter's cost ledger.
+#
+# Copy to pricing.yml and point ARBITER_PRICING_FILE at it. Rules (enforced at startup):
+# - target must match a provider/model used in arbiter.yml tiers.
+# - Prices are USD per 1M tokens, written as QUOTED strings ("2.50") so nothing is
+#   rounded through floating point.
+# - Only status: verified rates are used. Each needs an https source_url to the
+#   provider's official pricing page and the date you read it. Anything else is
+#   skipped and those requests are recorded as "unpriced" (no guessing).
+# - Self-hosted models (Ollama, vLLM) have no per-token API price; leave them out
+#   unless you have a reviewed cost basis.
+
+version: "YYYY-MM-DD"
+rates:
+  - target: openai/<model-id>
+    status: unverified          # change to verified only after checking the source
+    input_per_million_usd: "<from source>"
+    output_per_million_usd: "<from source>"
+    cached_input_per_million_usd: "<from source, optional>"
+    source_url: https://openai.com/api/pricing/
+    retrieved: YYYY-MM-DD
+  - target: anthropic/<model-id>
+    status: unverified
+    input_per_million_usd: "<from source>"
+    output_per_million_usd: "<from source>"
+    source_url: https://www.anthropic.com/pricing
+    retrieved: YYYY-MM-DD

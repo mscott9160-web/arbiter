@@ -9,8 +9,16 @@ spring:
     url: jdbc:postgresql://${ARBITER_POSTGRES_HOST:127.0.0.1}:${ARBITER_POSTGRES_PORT:15432}/${ARBITER_POSTGRES_DB:arbiter}
     username: ${ARBITER_POSTGRES_USER:arbiter}
     password: ${ARBITER_POSTGRES_PASSWORD:}
+  flyway:
+    # Databases created by the older compose initdb mount already have V1 and V2.
+    baseline-on-migrate: true
+    baseline-version: 2
 
 arbiter:
+  ledger:
+    enabled: ${ARBITER_LEDGER_ENABLED:true}
+  pricing:
+    file: ${ARBITER_PRICING_FILE:}
   auth:
     enabled: ${ARBITER_AUTH_ENABLED:true}
     api-keys: ${ARBITER_API_KEYS:}

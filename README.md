@@ -21,6 +21,7 @@ The repository currently contains the first contract slice:
 - Cache-poisoning threshold evaluation generated at `bench/cache_precision.json`
 - Offline smoke check in `scripts/smoke.py`
 - Config-driven small/medium/large routing with provider fallback, and per-tenant API key auth
+- Postgres request ledger (Flyway-managed) with verified-only pricing, savings vs. a premium baseline, and `GET /v1/usage`
 - Pricing values intentionally omitted until human-reviewed source evidence is supplied
 
 ## Providers, routing, and auth
@@ -51,6 +52,23 @@ from openai import OpenAI
 client = OpenAI(base_url="http://localhost:8080/v1", api_key="<your arbiter key>")
 reply = client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "hi"}])
 ```
+
+## Cost ledger and usage reporting
+
+Every served request (including cache hits and streams) is written to the `request_events` ledger in Postgres. Writes are batched off the request path through a bounded queue, so a database outage never slows or fails client requests; if the queue fills, events are dropped and logged. Flyway applies `ledger/migrations` at startup, so the gateway fails fast if Postgres (with pgvector) is unreachable. Set `ARBITER_LEDGER_ENABLED=false` to run without a database.
+
+**Pricing.** Costs come only from a human-reviewed pricing file (`ARBITER_PRICING_FILE`, template in `config/pricing/pricing.example.yml`). Only rates marked `status: verified`, with an https `source_url` and a `retrieved` date, are used. Prices are quoted decimal strings. Requests on a model without a verified rate are recorded as `unpriced` instead of guessed.
+
+**Savings.** Each event stores the actual cost, a baseline estimate of the same tokens on the large tier's primary model ("send everything to the premium model"), and the difference. Cache hits cost nothing. Token counts differ between model tokenizers, so the baseline is an estimate.
+
+**Report.** `GET /v1/usage` returns totals for the caller's tenant (from the API key):
+
+```bash
+curl -H "Authorization: Bearer $ARBITER_KEY" \
+  "http://localhost:8080/v1/usage?from=2026-12-01&to=2026-12-15&group_by=model"
+```
+
+`group_by` is `none`, `model`, `tier`, `provider`, or `day`; the window defaults to the last 30 days (max 366, `to` exclusive). Each row reports requests, cache hits, fallbacks, prompt and completion tokens, `cost_usd`, `baseline_usd`, `savings_usd`, `savings_pct`, and `unpriced_requests`.
 
 ## Local validation
 

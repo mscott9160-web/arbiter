@@ -1,5 +1,7 @@
 package com.arbiter.gateway;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 public record LedgerEvent(String requestId, Map<String, Object> payload) {
@@ -10,6 +12,7 @@ public record LedgerEvent(String requestId, Map<String, Object> payload) {
         if (payload == null) {
             throw new IllegalArgumentException("payload is required");
         }
-        payload = Map.copyOf(payload);
+        // Schema fields such as "gpu" are legitimately null, which Map.copyOf rejects.
+        payload = Collections.unmodifiableMap(new LinkedHashMap<>(payload));
     }
 }
