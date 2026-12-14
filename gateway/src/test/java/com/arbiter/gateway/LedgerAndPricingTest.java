@@ -55,6 +55,50 @@ class LedgerAndPricingTest {
     }
 
     @Test
+    void longPromptsUseTheLongContextRateForTheWholeRequest() {
+        var parsed = PricingCatalog.parse(yaml("""
+                version: "v1"
+                rates:
+                  - target: anthropic/claude-haiku-5-5
+                    status: verified
+                    input_per_million_usd: "0.10"
+                    output_per_million_usd: "0.50"
+                    long_context:
+                      above_prompt_tokens: 100000
+                      input_per_million_usd: "0.50"
+                      output_per_million_usd: "2.50"
+                    source_url: https://claude.com/pricing
+                    retrieved: 2026-12-14
+                """));
+        var calculator = new CostCalculator(parsed.rates());
+
+        // At the threshold: short rate. 100K * $0.10 + 1M * $0.50 = $0.51
+        assertThat(calculator.calculate("anthropic/claude-haiku-5-5", new TokenUsage(100_000, 1_000_000, 0))
+                .totalUsd()).isEqualByComparingTo("0.51");
+        // One token over: long rate for everything. 100,001 * $0.50/M + 1M * $2.50 = $2.5500005
+        assertThat(calculator.calculate("anthropic/claude-haiku-5-5", new TokenUsage(100_001, 1_000_000, 0))
+                .totalUsd()).isEqualByComparingTo("2.5500005");
+    }
+
+    @Test
+    void shippedPricingFileLoadsAndEveryRateIsVerifiedWithOfficialSources() throws Exception {
+        var file = java.nio.file.Path.of("..", "config", "pricing", "pricing.yml");
+        var parsed = PricingCatalog.parse(new Yaml().load(java.nio.file.Files.readString(file)));
+        @SuppressWarnings("unchecked")
+        var entries = (List<Map<String, Object>>) ((Map<String, Object>) new Yaml()
+                .load(java.nio.file.Files.readString(file))).get("rates");
+
+        assertThat(parsed.rates()).hasSize(entries.size());
+        for (var entry : entries) {
+            assertThat(entry.get("status")).isEqualTo("verified");
+            assertThat((String) entry.get("source_url")).isIn(
+                    "https://claude.com/pricing", "https://developers.openai.com/api/docs/pricing");
+        }
+        assertThat(parsed.rates()).containsKeys("anthropic/claude-opus-5-5", "openai/gpt-5.5");
+        assertThat(parsed.rates().get("openai/gpt-5.5").longContext().abovePromptTokens()).isEqualTo(272_000);
+    }
+
+    @Test
     void rejectsUnsafePricingEntries() {
         assertThatThrownBy(() -> PricingCatalog.parse(yaml(verified("input_per_million_usd: 0.15", "https://x.io"))))
                 .hasMessageContaining("quoted string");
