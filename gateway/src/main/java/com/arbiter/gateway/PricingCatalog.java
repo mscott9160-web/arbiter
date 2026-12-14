@@ -103,7 +103,8 @@ public class PricingCatalog {
                     money(entry, "input_per_million_usd", target, true),
                     money(entry, "output_per_million_usd", target, true),
                     money(entry, "cached_input_per_million_usd", target, false),
-                    version));
+                    version,
+                    longContext(entry.get("long_context"), target)));
         }
         return new Parsed(version, Map.copyOf(rates));
     }
@@ -121,6 +122,19 @@ public class PricingCatalog {
         } catch (DateTimeParseException error) {
             throw new IllegalStateException("verified rate " + target + " needs retrieved: YYYY-MM-DD", error);
         }
+    }
+
+    private static PricingRate.LongContext longContext(Object raw, String target) {
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof Map<?, ?> tier) || !(tier.get("above_prompt_tokens") instanceof Integer threshold)) {
+            throw new IllegalStateException(target + " long_context needs an integer above_prompt_tokens");
+        }
+        return new PricingRate.LongContext(threshold,
+                money(tier, "input_per_million_usd", target + " long_context", true),
+                money(tier, "output_per_million_usd", target + " long_context", true),
+                money(tier, "cached_input_per_million_usd", target + " long_context", false));
     }
 
     private static String text(Map<?, ?> entry, String key) {

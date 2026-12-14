@@ -25,3 +25,4 @@
 - 2026-12-14: Added GET /v1/usage with tenant-scoped totals grouped by model, tier, provider, or day.
 - 2026-12-14: x-arbiter-request-id must now be a UUID (the ledger key); YAML pricing dates are read in UTC.
 - 2026-12-14: CI now runs the Postgres ledger tests against a pgvector service and runs the contract check.
+- 2026-12-14: Added verified Standard-tier pricing for current Anthropic and OpenAI models (official pages, read 2026-12-14) and long-context pricing tiers (whole request priced at the long rate above the threshold).
