@@ -2,6 +2,53 @@
 
 Arbiter is an inference routing and cost attribution gateway. It classifies requests, selects a model tier, checks cacheability, measures inference resources, and writes an auditable ledger event.
 
+## Quickstart (self-hosted, about 5 minutes)
+
+Requirements: Docker with Compose v2.
+
+```bash
+git clone https://github.com/mscott9160-web/arbiter && cd arbiter
+cp .env.example .env                       # set ARBITER_API_KEYS and ARBITER_POSTGRES_PASSWORD
+cp config/arbiter.example.yml arbiter.yml  # choose providers and tiers
+docker compose up -d --build --wait
+```
+
+Then call it with any OpenAI SDK, using a key from `ARBITER_API_KEYS`:
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer $ARBITER_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"auto","messages":[{"role":"user","content":"hello"}]}' -i
+curl -H "Authorization: Bearer $ARBITER_KEY" http://localhost:8080/v1/usage
+```
+
+**No API keys yet?** Run [Ollama](https://ollama.com) on the host, `ollama pull` a small model, and point a provider at it in `arbiter.yml`:
+
+```yaml
+  providers:
+    - name: ollama
+      type: openai-compatible
+      base-url: http://host.docker.internal:11434/v1
+  tiers:
+    small: [ollama/<model>]
+    medium: [ollama/<model>]
+    large: [ollama/<model>]
+```
+
+Local models have no verified API price, so their requests are recorded as unpriced.
+
+The stack runs the gateway, the classifier sidecar, Postgres with pgvector (ledger and semantic cache), and Redis (exact cache). Only the gateway port is published, bound to `127.0.0.1` by default. Put a TLS reverse proxy in front before exposing it (`ARBITER_BIND=0.0.0.0`).
+
+## Operations
+
+- **Health:** `GET /health` on the public port for a basic check. Liveness and readiness probes are on the management port (9090, internal only): `/actuator/health/liveness` and `/actuator/health/readiness`. Readiness goes `DOWN` when Postgres or Redis is unreachable, while liveness stays `UP`, so an orchestrator stops routing traffic without restarting the gateway.
+- **Metrics:** Prometheus format at `:9090/actuator/prometheus`. Arbiter-specific series: `arbiter_requests_total{tier,provider,target,cache,stream}`, `arbiter_fallbacks_total`, `arbiter_request_duration_seconds`, `arbiter_cost_usd_total`, `arbiter_baseline_usd_total`, `arbiter_savings_usd_total`, `arbiter_unpriced_requests_total`, `arbiter_ledger_pending`, and `arbiter_ledger_dropped_total`. Prompts and tenant ids are never used as labels.
+- **Upgrades:** pull new images (`docker compose pull && docker compose up -d`). Flyway migrates the ledger schema on startup.
+- **Backups:** the ledger lives in the `postgres-data` volume. Back it up with `docker compose exec postgres pg_dump -U arbiter arbiter > arbiter.sql`. Redis holds only cache data and is not persisted.
+- **Shutdown:** graceful. In-flight requests finish and pending ledger events are flushed.
+- **Releases:** pushing a `vX.Y.Z` tag runs the full-stack smoke test, then publishes `ghcr.io/mscott9160-web/arbiter-gateway` and `arbiter-classifier` with version and `latest` tags.
+- **Local development:** `make dev` starts only the dependencies with ports exposed on localhost (`compose.dev.yaml`); then run the gateway from Maven with `make gateway-pgvector`.
+
 ## Sprint 0 status
 
 The repository currently contains the first contract slice:
@@ -21,6 +68,7 @@ The repository currently contains the first contract slice:
 - Cache-poisoning threshold evaluation generated at `bench/cache_precision.json`
 - Offline smoke check in `scripts/smoke.py`
 - Config-driven small/medium/large routing with provider fallback, and per-tenant API key auth
+- Docker Compose self-hosting with health probes, Prometheus metrics, and a GHCR release workflow
 - Postgres request ledger (Flyway-managed) with verified-only pricing, savings vs. a premium baseline, and `GET /v1/usage`
 - Pricing values intentionally omitted until human-reviewed source evidence is supplied
 
@@ -92,7 +140,7 @@ mvn -f gateway/pom.xml test -B
 
 It starts the WebFlux application on a random port and verifies `GET /health`.
 
-The current gateway slice verifies local requests through the fake provider. Streaming emits OpenAI-compatible `data:` chunks, a final `arbiter_metrics` event with `ttft_ms` and `total_ms`, and `data: [DONE]`. It returns `unpriced` cost headers until the human-reviewed pricing table and ledger metering are implemented; these values are intentionally not treated as zero.
+The current gateway slice verifies local requests through the fake provider. Streaming emits OpenAI-compatible `data:` chunks, a final `arbiter_metrics` event with `ttft_ms` and `total_ms`, and `data: [DONE]`. Cost is computed only from the verified pricing file; requests on models without a verified rate are recorded as `unpriced` rather than zero (see Cost ledger and usage reporting).
 
 The cost calculator accepts versioned pricing rates at runtime, accounts for cached prompt tokens separately, and rejects unknown models. Its test fixture uses synthetic rates only; no synthetic rates are committed as production pricing.
 
@@ -100,7 +148,7 @@ The classifier sidecar is in `classifier-svc/`. Run its tests with `python -m py
 
 The gateway calls the classifier at `ARBITER_CLASSIFIER_URL` (default `http://localhost:8001`). Classification metadata is copied into response headers. If the sidecar is unavailable, the gateway returns `503` rather than inventing a complexity score.
 
-The exact cache uses an in-memory adapter by default for deterministic offline tests. To activate the shared Redis adapter, set `SPRING_PROFILES_ACTIVE=redis`; Spring Boot then uses `ARBITER_REDIS_URL` and `ARBITER_CACHE_TTL_SECONDS` (default `3600`). Redis stores a tenant index so explicit tenant invalidation removes the associated entries.
+The exact cache uses an in-memory adapter by default for deterministic offline tests. To activate the shared Redis adapter, set `SPRING_PROFILES_ACTIVE=redis` (the Compose stack does this); the gateway then uses `ARBITER_REDIS_URL` and `ARBITER_CACHE_TTL_SECONDS` (default `3600`). Redis stores a tenant index so explicit tenant invalidation removes the associated entries.
 
 Semantic-cache eligibility is evaluated before any future vector lookup. The gateway denies temperature above `0.3`, current/date-sensitive prompts, tool calls, `code_execution`, and `math`, and exposes the reason in `x-arbiter-semantic-cache`. Exact caching remains independent of this safety gate.
 

@@ -1,6 +1,9 @@
 package com.arbiter.gateway;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,10 +24,15 @@ public class LedgerConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    AsyncLedgerWriter asyncLedgerWriter(LedgerEventStore store, ArbiterProperties properties) {
+    AsyncLedgerWriter asyncLedgerWriter(LedgerEventStore store, ArbiterProperties properties, MeterRegistry meters) {
         var ledger = properties.getLedger();
-        return new AsyncLedgerWriter(store, ledger.getBatchSize(), ledger.getFlushInterval(),
+        var writer = new AsyncLedgerWriter(store, ledger.getBatchSize(), ledger.getFlushInterval(),
                 ledger.getMaxAttempts(), ledger.getQueueCapacity());
+        Gauge.builder("arbiter.ledger.pending", writer, AsyncLedgerWriter::pendingCount)
+                .description("Ledger events waiting to be written").register(meters);
+        FunctionCounter.builder("arbiter.ledger.dropped", writer, w -> w.droppedCount())
+                .description("Ledger events dropped because the queue was full").register(meters);
+        return writer;
     }
 
     @Bean

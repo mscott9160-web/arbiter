@@ -43,6 +43,11 @@ public class PricingCatalog {
             this.version = null;
             return;
         }
+        if (Files.isDirectory(Path.of(file))) {
+            // Docker creates an empty directory when a bind-mounted file does not exist.
+            throw new IllegalStateException("pricing file " + file + " is a directory: the file it should mount "
+                    + "is missing. Create config/pricing/pricing.yml or set ARBITER_PRICING_PATH.");
+        }
         try (InputStream in = Files.newInputStream(Path.of(file))) {
             Object root = new Yaml(new SafeConstructor(new LoaderOptions())).load(in);
             var parsed = parse(root);

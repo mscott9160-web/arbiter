@@ -1,32 +1,85 @@
+# Self-hosted Arbiter: gateway, classifier, Postgres (ledger + pgvector), Redis (cache).
+#
+#   cp .env.example .env              # then set the required values
+#   cp config/arbiter.example.yml arbiter.yml
+#   docker compose up -d --build
+#
+# Only the gateway is published (ARBITER_PORT, default 8080). Postgres, Redis, the
+# classifier, and the metrics port stay on the internal network. For local
+# development with those ports exposed, add compose.dev.yaml (see `make dev`).
+
+name: arbiter
+
 services:
+  gateway:
+    image: ${ARBITER_GATEWAY_IMAGE:-ghcr.io/mscott9160-web/arbiter-gateway:latest}
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      classifier:
+        condition: service_healthy
+    ports:
+      - "${ARBITER_BIND:-127.0.0.1}:${ARBITER_PORT:-8080}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: redis
+      ARBITER_API_KEYS: ${ARBITER_API_KEYS:?Set ARBITER_API_KEYS in .env (tenant:key, 24+ char keys)}
+      ARBITER_AUTH_ENABLED: "true"
+      ARBITER_CONFIG_FILE: /config/arbiter.yml
+      ARBITER_PRICING_FILE: /config/pricing.yml
+      ARBITER_CLASSIFIER_URL: http://classifier:8001
+      ARBITER_REDIS_URL: redis://redis:6379/0
+      ARBITER_CACHE_TTL_SECONDS: ${ARBITER_CACHE_TTL_SECONDS:-3600}
+      ARBITER_POSTGRES_HOST: postgres
+      ARBITER_POSTGRES_PORT: "5432"
+      ARBITER_POSTGRES_DB: arbiter
+      ARBITER_POSTGRES_USER: arbiter
+      ARBITER_POSTGRES_PASSWORD: ${ARBITER_POSTGRES_PASSWORD:?Set ARBITER_POSTGRES_PASSWORD in .env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - ${ARBITER_CONFIG_PATH:-./arbiter.yml}:/config/arbiter.yml:ro
+      - ${ARBITER_PRICING_PATH:-./config/pricing/pricing.yml}:/config/pricing.yml:ro
+    extra_hosts:
+      # Lets arbiter.yml reach a host-run Ollama at http://host.docker.internal:11434/v1
+      - "host.docker.internal:host-gateway"
+
   classifier:
+    image: ${ARBITER_CLASSIFIER_IMAGE:-ghcr.io/mscott9160-web/arbiter-classifier:latest}
     build:
       context: ./classifier-svc
-    ports:
-      - "8001:8001"
+    restart: unless-stopped
 
   postgres:
     image: pgvector/pgvector:pg16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: arbiter
       POSTGRES_USER: arbiter
-      POSTGRES_PASSWORD: arbiter_dev_only
-    ports:
-      - "15432:5432"
+      POSTGRES_PASSWORD: ${ARBITER_POSTGRES_PASSWORD:?Set ARBITER_POSTGRES_PASSWORD in .env}
     volumes:
-      - ./ledger/migrations:/docker-entrypoint-initdb.d:ro
+      - postgres-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U arbiter -d arbiter"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 20
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "6379:6379"
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb",
+              "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 20
+
+volumes:
+  postgres-data:
