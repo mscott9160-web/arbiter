@@ -182,7 +182,8 @@ class LedgerAndPricingTest {
         var properties = new ArbiterProperties();
         var router = new ModelRouter(properties, new ProviderRegistry(properties, new ObjectMapper()));
         return new LedgerRecorder(Optional.empty(), new PricingCatalog(rates), router,
-                Clock.fixed(Instant.parse("2026-12-14T12:00:00Z"), ZoneOffset.UTC));
+                Clock.fixed(Instant.parse("2026-12-14T12:00:00Z"), ZoneOffset.UTC),
+                new io.micrometer.core.instrument.simple.SimpleMeterRegistry());
     }
 
     private static LedgerRecorder.Entry entry(String target, String cacheResult, int prompt, int completion) {

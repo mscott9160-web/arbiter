@@ -1,4 +1,4 @@
-.PHONY: smoke gateway-test gateway-pgvector classifier-test cache-eval dev down
+.PHONY: smoke gateway-test gateway-pgvector classifier-test cache-eval dev up down
 
 smoke:
 	python scripts/smoke.py
@@ -15,9 +15,16 @@ classifier-test:
 cache-eval:
 	python eval/cache_poisoning.py
 
+# Dependencies only, ports on localhost, dev-only credentials.
 dev:
-	docker compose up -d
-	@echo "Arbiter local dependencies are running. Run 'make smoke' for the offline contract check."
+	ARBITER_API_KEYS=$${ARBITER_API_KEYS:-dev:dev-only-key-never-use-in-production} \
+	ARBITER_POSTGRES_PASSWORD=$${ARBITER_POSTGRES_PASSWORD:-arbiter_dev_only} \
+	docker compose -f compose.yaml -f compose.dev.yaml up -d --build postgres redis classifier
+	@echo "Dependencies are running. Start the gateway with 'make gateway-pgvector'."
+
+# Full self-hosted stack from .env (see README Quickstart).
+up:
+	docker compose up -d --build
 
 down:
 	docker compose down

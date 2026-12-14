@@ -1,0 +1,18 @@
+# Local development overlay: exposes dependencies on localhost so the gateway can run
+# from Maven (`make gateway-pgvector`) against them. Never use this on a shared host.
+#
+#   docker compose -f compose.yaml -f compose.dev.yaml up -d postgres redis classifier
+
+services:
+  classifier:
+    ports:
+      - "127.0.0.1:8001:8001"
+  postgres:
+    ports:
+      - "127.0.0.1:15432:5432"
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
+  gateway:
+    ports:
+      - "127.0.0.1:9090:9090"

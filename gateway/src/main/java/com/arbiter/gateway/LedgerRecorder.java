@@ -8,6 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,28 +37,71 @@ public class LedgerRecorder {
     private final PricingCatalog pricing;
     private final ModelRouter router;
     private final Clock clock;
+    private final MeterRegistry meters;
 
     @Autowired
-    public LedgerRecorder(Optional<AsyncLedgerWriter> writer, PricingCatalog pricing, ModelRouter router) {
-        this(writer, pricing, router, Clock.systemUTC());
+    public LedgerRecorder(Optional<AsyncLedgerWriter> writer, PricingCatalog pricing, ModelRouter router,
+            MeterRegistry meters) {
+        this(writer, pricing, router, Clock.systemUTC(), meters);
     }
 
-    LedgerRecorder(Optional<AsyncLedgerWriter> writer, PricingCatalog pricing, ModelRouter router, Clock clock) {
+    LedgerRecorder(Optional<AsyncLedgerWriter> writer, PricingCatalog pricing, ModelRouter router, Clock clock,
+            MeterRegistry meters) {
         this.writer = writer;
         this.pricing = pricing;
         this.router = router;
         this.clock = clock;
+        this.meters = meters;
     }
 
     public void record(Entry entry) {
-        if (writer.isEmpty()) {
-            return;
-        }
         try {
-            writer.get().submit(new LedgerEvent(entry.requestId(), payload(entry)));
+            var payload = payload(entry);
+            recordMetrics(entry, payload);
+            writer.ifPresent(target -> target.submit(new LedgerEvent(entry.requestId(), payload)));
         } catch (RuntimeException error) {
             LOGGER.warn("Could not record ledger event {}: {}", entry.requestId(), error.getMessage());
         }
+    }
+
+    /**
+     * Prometheus metrics. Tags are bounded by configuration (tiers, provider names,
+     * configured targets); tenant ids are deliberately not used as tags.
+     */
+    @SuppressWarnings("unchecked")
+    private void recordMetrics(Entry entry, Map<String, Object> payload) {
+        var provider = entry.target().contains("/") ? entry.target().substring(0, entry.target().indexOf('/'))
+                : entry.target();
+        var tier = entry.plan().tier();
+        Counter.builder("arbiter.requests")
+                .description("Served chat completion requests")
+                .tag("tier", tier).tag("provider", provider).tag("target", entry.target())
+                .tag("cache", entry.cacheResult()).tag("stream", Boolean.toString(entry.stream()))
+                .register(meters).increment();
+        if (!entry.failedTargets().isEmpty()) {
+            Counter.builder("arbiter.fallbacks").description("Requests served after a fallback")
+                    .tag("tier", tier).register(meters).increment();
+        }
+        Timer.builder("arbiter.request.duration").description("Gateway time per served request")
+                .tag("tier", tier).tag("stream", Boolean.toString(entry.stream()))
+                .register(meters).record(java.time.Duration.ofMillis(entry.totalMs()));
+        var cost = (Map<String, Object>) payload.get("cost");
+        if (!"priced".equals(cost.get("status"))) {
+            Counter.builder("arbiter.unpriced.requests").description("Requests with no verified rate")
+                    .tag("target", entry.target()).register(meters).increment();
+            return;
+        }
+        add("arbiter.cost.usd", "Actual cost of served requests", tier, (String) cost.get("usd"));
+        if (cost.get("savings_usd") != null) {
+            add("arbiter.baseline.usd", "Premium-baseline cost estimate", tier, (String) cost.get("baseline_usd"));
+            add("arbiter.savings.usd", "Estimated savings versus the premium baseline", tier,
+                    (String) cost.get("savings_usd"));
+        }
+    }
+
+    private void add(String name, String description, String tier, String amount) {
+        Counter.builder(name).description(description).baseUnit("usd").tag("tier", tier)
+                .register(meters).increment(new BigDecimal(amount).doubleValue());
     }
 
     Map<String, Object> payload(Entry entry) {

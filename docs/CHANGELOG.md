@@ -26,3 +26,7 @@
 - 2026-12-14: x-arbiter-request-id must now be a UUID (the ledger key); YAML pricing dates are read in UTC.
 - 2026-12-14: CI now runs the Postgres ledger tests against a pgvector service and runs the contract check.
 - 2026-12-14: Added verified Standard-tier pricing for current Anthropic and OpenAI models (official pages, read 2026-12-14) and long-context pricing tiers (whole request priced at the long rate above the threshold).
+- 2026-12-14: Production Docker Compose: non-root gateway and classifier images, required secrets, only the gateway port published (localhost by default), persistent Postgres volume, compose.dev.yaml overlay for local development.
+- 2026-12-14: Management port 9090 with liveness/readiness probes (readiness covers Postgres and Redis) and Prometheus metrics for routing, fallbacks, cost, savings, and ledger backlog; graceful shutdown.
+- 2026-12-14: ARBITER_REDIS_URL and ARBITER_CLASSIFIER_URL are now actually read by the default profile.
+- 2026-12-14: CI runs a full-stack Compose smoke test; tagging vX.Y.Z publishes gateway and classifier images to GHCR.
