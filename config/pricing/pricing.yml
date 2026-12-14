@@ -1,0 +1,232 @@
+# Verified model pricing for Arbiter's cost ledger. USD per 1M tokens, Standard tier.
+#
+# Sources (official provider pages only), read 2026-12-14:
+#   Anthropic: https://claude.com/pricing (anthropic.com/pricing redirects here)
+#   OpenAI:    https://developers.openai.com/api/docs/pricing (Standard tier table)
+#
+# Not modeled: batch discounts, Fast/priority modes, Anthropic US-only inference (1.1x),
+# and cache-write charges. cached_input is the provider's cache read / cached input rate.
+#
+# OpenAI long context: the page defines short context as <=272K input tokens and long
+# context as >272K in a footnote; it labels gpt-5.5 and gpt-5.4 with that threshold
+# directly and states no separate threshold for the other models, so 272K is applied
+# to every OpenAI row below. Review this if OpenAI publishes per-model thresholds.
+#
+# Before merging changes: re-check each number against its source and update retrieved.
+
+version: "2026-12-14"
+rates:
+
+  # Anthropic (latest models)
+  - target: anthropic/claude-fable-5-2
+    status: verified
+    input_per_million_usd: "8.00"
+    output_per_million_usd: "40.00"
+    cached_input_per_million_usd: "0.20"
+    source_url: https://claude.com/pricing
+    retrieved: 2026-12-14
+  - target: anthropic/claude-opus-5-5
+    status: verified
+    input_per_million_usd: "4.00"
+    output_per_million_usd: "20.00"
+    cached_input_per_million_usd: "0.20"
+    source_url: https://claude.com/pricing
+    retrieved: 2026-12-14
+  - target: anthropic/claude-sonnet-5-5
+    status: verified
+    input_per_million_usd: "2.00"
+    output_per_million_usd: "10.00"
+    cached_input_per_million_usd: "0.10"
+    source_url: https://claude.com/pricing
+    retrieved: 2026-12-14
+  - target: anthropic/claude-haiku-5-5
+    # page splits Haiku 5.5 at prompts of 100K tokens
+    status: verified
+    input_per_million_usd: "0.10"
+    output_per_million_usd: "0.50"
+    cached_input_per_million_usd: "0.01"
+    long_context:
+      above_prompt_tokens: 100000
+      input_per_million_usd: "0.50"
+      output_per_million_usd: "2.50"
+      cached_input_per_million_usd: "0.05"
+    source_url: https://claude.com/pricing
+    retrieved: 2026-12-14
+
+  # OpenAI (Standard tier flagship/latest table)
+  - target: openai/gpt-6.3-astra
+    status: verified
+    input_per_million_usd: "8.00"
+    output_per_million_usd: "40.00"
+    cached_input_per_million_usd: "0.40"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "16.00"
+      output_per_million_usd: "60.00"
+      cached_input_per_million_usd: "0.80"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-6.2-astra
+    status: verified
+    input_per_million_usd: "8.00"
+    output_per_million_usd: "40.00"
+    cached_input_per_million_usd: "0.40"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "16.00"
+      output_per_million_usd: "60.00"
+      cached_input_per_million_usd: "0.80"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-6-astra
+    status: verified
+    input_per_million_usd: "10.00"
+    output_per_million_usd: "50.00"
+    cached_input_per_million_usd: "1.00"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "20.00"
+      output_per_million_usd: "75.00"
+      cached_input_per_million_usd: "2.00"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-6.2-sol
+    status: verified
+    input_per_million_usd: "2.00"
+    output_per_million_usd: "10.00"
+    cached_input_per_million_usd: "0.10"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "4.00"
+      output_per_million_usd: "15.00"
+      cached_input_per_million_usd: "0.20"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-6.1-sol
+    status: verified
+    input_per_million_usd: "2.00"
+    output_per_million_usd: "10.00"
+    cached_input_per_million_usd: "0.10"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "4.00"
+      output_per_million_usd: "15.00"
+      cached_input_per_million_usd: "0.20"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-6-sol
+    status: verified
+    input_per_million_usd: "2.00"
+    output_per_million_usd: "10.00"
+    cached_input_per_million_usd: "0.20"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "4.00"
+      output_per_million_usd: "15.00"
+      cached_input_per_million_usd: "0.40"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-6.1-terra
+    status: verified
+    input_per_million_usd: "1.00"
+    output_per_million_usd: "5.00"
+    cached_input_per_million_usd: "0.05"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "2.00"
+      output_per_million_usd: "7.50"
+      cached_input_per_million_usd: "0.10"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-6-luna
+    status: verified
+    input_per_million_usd: "0.10"
+    output_per_million_usd: "0.50"
+    cached_input_per_million_usd: "0.01"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "0.20"
+      output_per_million_usd: "0.75"
+      cached_input_per_million_usd: "0.02"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-5.6-sol
+    status: verified
+    input_per_million_usd: "5.00"
+    output_per_million_usd: "30.00"
+    cached_input_per_million_usd: "0.50"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "10.00"
+      output_per_million_usd: "45.00"
+      cached_input_per_million_usd: "1.00"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-5.6-terra
+    status: verified
+    input_per_million_usd: "2.00"
+    output_per_million_usd: "12.00"
+    cached_input_per_million_usd: "0.20"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "4.00"
+      output_per_million_usd: "18.00"
+      cached_input_per_million_usd: "0.40"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-5.6-luna
+    status: verified
+    input_per_million_usd: "0.20"
+    output_per_million_usd: "1.20"
+    cached_input_per_million_usd: "0.02"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "0.40"
+      output_per_million_usd: "1.80"
+      cached_input_per_million_usd: "0.04"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-5.5
+    status: verified
+    input_per_million_usd: "5.00"
+    output_per_million_usd: "30.00"
+    cached_input_per_million_usd: "0.50"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "10.00"
+      output_per_million_usd: "45.00"
+      cached_input_per_million_usd: "1.00"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-5.5-pro
+    status: verified
+    input_per_million_usd: "30.00"
+    output_per_million_usd: "180.00"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "60.00"
+      output_per_million_usd: "270.00"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-5.4
+    status: verified
+    input_per_million_usd: "2.50"
+    output_per_million_usd: "15.00"
+    cached_input_per_million_usd: "0.25"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "5.00"
+      output_per_million_usd: "22.50"
+      cached_input_per_million_usd: "0.50"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14
+  - target: openai/gpt-5.4-pro
+    status: verified
+    input_per_million_usd: "30.00"
+    output_per_million_usd: "180.00"
+    long_context:
+      above_prompt_tokens: 272000
+      input_per_million_usd: "60.00"
+      output_per_million_usd: "270.00"
+    source_url: https://developers.openai.com/api/docs/pricing
+    retrieved: 2026-12-14

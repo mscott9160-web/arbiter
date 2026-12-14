@@ -13,10 +13,11 @@ public final class CostCalculator {
     }
 
     public CostResult calculate(String model, TokenUsage usage) {
-        var rate = rates.get(model);
-        if (rate == null) {
+        var configured = rates.get(model);
+        if (configured == null) {
             throw new IllegalArgumentException("no verified pricing exists for model: " + model);
         }
+        var rate = configured.forPromptTokens(usage.promptTokens());
         var uncachedPromptTokens = usage.promptTokens() - usage.cachedPromptTokens();
         var inputCost = price(uncachedPromptTokens, rate.inputPerMillionTokens());
         var cachedInputCost = usage.cachedPromptTokens() == 0 || rate.cachedInputPerMillionTokens() == null

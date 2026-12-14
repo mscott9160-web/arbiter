@@ -27,18 +27,20 @@ arbiter:
       default-max-tokens: 1024   # Anthropic requires max_tokens; used when the client omits it
 
   # Each tier is an ordered fallback list of provider/model targets. A target is
-  # skipped only on retryable failures (timeouts, 429, 5xx). Replace the
-  # <...> placeholders with model IDs from each provider's current model list.
+  # skipped only on retryable failures (timeouts, 429, 5xx). Model IDs below have
+  # verified rates in config/pricing/pricing.yml; the large tier's first target is
+  # the "premium" baseline that savings are measured against.
   tiers:
     small:
-      - ollama/<small-local-model>
-      - openai/<cheap-openai-model>
+      # - ollama/<local-model>   # add a free local model first if you run Ollama
+      - anthropic/claude-haiku-5-5
+      - openai/gpt-6-luna
     medium:
-      - openai/<mid-openai-model>
-      - anthropic/<mid-anthropic-model>
+      - openai/gpt-6.1-terra
+      - anthropic/claude-sonnet-5-5
     large:
-      - anthropic/<top-anthropic-model>
-      - openai/<top-openai-model>
+      - anthropic/claude-opus-5-5
+      - openai/gpt-6.3-astra
 
   routing:
     medium-threshold: 0.35   # classifier complexity at or above this -> medium
