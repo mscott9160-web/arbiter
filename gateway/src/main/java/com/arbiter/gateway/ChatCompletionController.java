@@ -41,13 +41,17 @@ public class ChatCompletionController {
     private final SemanticCachePolicy semanticCachePolicy;
     private final Optional<SemanticCache> semanticCache;
     private final ObjectMapper json;
+    private final BudgetGuard budget;
+    private final TenantLimiter limiter;
 
     public ChatCompletionController(
             ModelRouter router, RoutedCompletionService completions, LedgerRecorder ledger,
             ClassifierClient classifierClient,
             ExactCache exactCache, SemanticCachePolicy semanticCachePolicy, Optional<SemanticCache> semanticCache,
-            ObjectMapper json) {
+            ObjectMapper json, BudgetGuard budget, TenantLimiter limiter) {
         this.json = json;
+        this.budget = budget;
+        this.limiter = limiter;
         this.router = router;
         this.completions = completions;
         this.ledger = ledger;
@@ -96,6 +100,10 @@ public class ChatCompletionController {
         var plan = router.plan(request, classification);
         var semanticDecision = semanticCachePolicy.evaluate(request, classification);
         var tenantId = tenantId(request);
+        var retryAfter = limiter.retryAfterSeconds(tenantId);
+        if (retryAfter > 0) {
+            throw new RateLimitedException(tenantId, retryAfter);
+        }
         var cacheMode = cacheMode(request);
         var cacheable = !request.stream() && !"bypass".equals(cacheMode);
         if (cacheable && !"refresh".equals(cacheMode)) {
@@ -116,6 +124,12 @@ public class ChatCompletionController {
                 }
                 }
         }
+        // Past the caches a provider will be paid: enforce the spend cap and the budget.
+        limiter.spendCapReached(tenantId).ifPresent(cap -> {
+            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
+                    "daily spend cap of $" + cap.toPlainString() + " reached for tenant " + tenantId);
+        });
+        plan = budget.apply(request, plan);
         if (request.stream()) {
             return streamResponse(request, requestId, tenantId, plan, classification, semanticDecision, startedAt);
         }

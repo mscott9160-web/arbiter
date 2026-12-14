@@ -31,7 +31,8 @@ public class RoutedCompletionService {
         var failures = new ArrayList<String>();
         for (var target : plan.targets()) {
             try {
-                var completion = registry.get(target.provider()).complete(request, target.model());
+                var completion = registry.get(target.provider())
+                        .complete(plan.requestFor(target, request), target.model());
                 return new Result(target, completion, List.copyOf(failures));
             } catch (ProviderException error) {
                 LOGGER.warn("target {} failed (status {}, retryable {}): {}",
@@ -52,12 +53,13 @@ public class RoutedCompletionService {
      */
     public Flux<CompletionProvider.StreamChunk> stream(
             ChatCompletionRequest request, ModelRouter.RoutePlan plan, AtomicReference<ModelRouter.Target> chosen) {
-        return attempt(request, plan.targets(), 0, chosen);
+        return attempt(request, plan, 0, chosen);
     }
 
     private Flux<CompletionProvider.StreamChunk> attempt(
-            ChatCompletionRequest request, List<ModelRouter.Target> targets, int index,
+            ChatCompletionRequest request, ModelRouter.RoutePlan plan, int index,
             AtomicReference<ModelRouter.Target> chosen) {
+        var targets = plan.targets();
         if (index >= targets.size()) {
             return Flux.error(new ResponseStatusException(HttpStatus.BAD_GATEWAY, "all stream targets failed"));
         }
@@ -65,13 +67,13 @@ public class RoutedCompletionService {
         var emitted = new AtomicBoolean(false);
         return Flux.defer(() -> {
             chosen.set(target);
-            return registry.get(target.provider()).stream(request, target.model());
+            return registry.get(target.provider()).stream(plan.requestFor(target, request), target.model());
         })
                 .doOnNext(chunk -> emitted.set(true))
                 .onErrorResume(ProviderException.class, error -> {
                     LOGGER.warn("stream target {} failed (retryable {}): {}", target, error.retryable(), error.getMessage());
                     if (!emitted.get() && error.retryable()) {
-                        return attempt(request, targets, index + 1, chosen);
+                        return attempt(request, plan, index + 1, chosen);
                     }
                     return Flux.error(toResponse(error));
                 });

@@ -37,7 +37,11 @@ paths:
         '401':
           description: Missing or invalid gateway API key.
         '402':
-          description: Request exceeds its hard cost budget.
+          description: >-
+            No target fits x_arbiter.max_cost_usd (worst-case estimate at verified prices),
+            or the tenant's daily spend cap is reached. Body uses the OpenAI error shape.
+        '429':
+          description: Tenant rate limit reached; see Retry-After.
         '422':
           description: Invalid request or unknown model.
         '502':

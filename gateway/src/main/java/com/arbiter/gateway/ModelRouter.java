@@ -146,6 +146,22 @@ public class ModelRouter {
         }
     }
 
-    public record RoutePlan(String tier, List<Target> targets, boolean escalated) {
+    /**
+     * @param maxTokens per-target output caps set by budget enforcement (empty when none)
+     */
+    public record RoutePlan(String tier, List<Target> targets, boolean escalated, Map<Target, Integer> maxTokens) {
+        public RoutePlan {
+            maxTokens = maxTokens == null ? Map.of() : Map.copyOf(maxTokens);
+        }
+
+        public RoutePlan(String tier, List<Target> targets, boolean escalated) {
+            this(tier, targets, escalated, Map.of());
+        }
+
+        /** The request to send to one target, with any budget-imposed output cap applied. */
+        public ChatCompletionRequest requestFor(Target target, ChatCompletionRequest request) {
+            var cap = maxTokens.get(target);
+            return cap == null ? request : request.withMaxTokens(cap);
+        }
     }
 }

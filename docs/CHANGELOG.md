@@ -34,3 +34,6 @@
 - 2026-12-14: Anthropic adapter translates tools, tool turns (merged as Anthropic requires), images, stop sequences, top_p and user, and streams tool_use as OpenAI tool_call deltas.
 - 2026-12-14: Capability-aware routing skips targets that cannot honor a request (e.g. response_format on Anthropic) and returns 422 when none can.
 - 2026-12-14: Fixed the exact-cache key ignoring temperature, max_tokens and other parameters, which could serve one request's answer to a different request; the key now covers the whole canonical request. Semantic cache is denied for tools, images and output-shaping parameters.
+- 2026-12-14: Enforce x_arbiter.max_cost_usd before calling providers: skip targets whose worst-case cost could exceed it (or that are unpriced), cap max_tokens to fit, and return 402 when nothing fits.
+- 2026-12-14: Per-tenant rate limits (429 + Retry-After) and daily spend caps (402) from the ledger, with per-tenant overrides.
+- 2026-12-14: Errors now use the OpenAI error shape with the real reason and keep headers such as Retry-After; previously clients saw a generic body with no message.

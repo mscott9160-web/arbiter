@@ -42,6 +42,13 @@ arbiter:
       - anthropic/claude-opus-5-5
       - openai/gpt-6.3-astra
 
+  # Optional guardrails (0 disables). Tenant entries override the defaults.
+  # limits:
+  #   requests-per-minute: 120
+  #   daily-spend-usd: 25.00
+  #   tenants:
+  #     batch-jobs: {requests-per-minute: 600, daily-spend-usd: 200.00}
+
   routing:
     medium-threshold: 0.35   # classifier complexity at or above this -> medium
     large-threshold: 0.60    # at or above this -> large
