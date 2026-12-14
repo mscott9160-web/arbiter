@@ -8,6 +8,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -16,21 +17,29 @@ import org.springframework.web.server.ResponseStatusException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.springframework.web.server.ServerWebExchange;
+
+import java.util.concurrent.atomic.AtomicReference;
+
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 @RestController
 public class ChatCompletionController {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatCompletionController.class);
-    private final CompletionProvider provider;
+    private final ModelRouter router;
+    private final RoutedCompletionService completions;
     private final ClassifierClient classifierClient;
     private final ExactCache exactCache;
     private final SemanticCachePolicy semanticCachePolicy;
     private final Optional<SemanticCache> semanticCache;
 
     public ChatCompletionController(
-            CompletionProvider provider, ClassifierClient classifierClient, ExactCache exactCache,
-            SemanticCachePolicy semanticCachePolicy, Optional<SemanticCache> semanticCache) {
-        this.provider = provider;
+            ModelRouter router, RoutedCompletionService completions, ClassifierClient classifierClient,
+            ExactCache exactCache, SemanticCachePolicy semanticCachePolicy, Optional<SemanticCache> semanticCache) {
+        this.router = router;
+        this.completions = completions;
         this.classifierClient = classifierClient;
         this.exactCache = exactCache;
         this.semanticCachePolicy = semanticCachePolicy;
@@ -38,14 +47,25 @@ public class ChatCompletionController {
     }
 
     @PostMapping("/v1/chat/completions")
-    public ResponseEntity<?> create(
-            @RequestBody ChatCompletionRequest request,
-            @RequestHeader(value = "x-arbiter-request-id", required = false) String suppliedRequestId) {
-        validate(request);
+    public Mono<ResponseEntity<?>> create(
+            @RequestBody ChatCompletionRequest body,
+            @RequestHeader(value = "x-arbiter-request-id", required = false) String suppliedRequestId,
+            ServerWebExchange exchange) {
+        String authenticatedTenant = exchange.getAttribute(ApiKeyAuthFilter.TENANT_ATTRIBUTE);
+        // Classifier, cache, and provider calls block; keep them off the Netty event loop.
+        return Mono.<ResponseEntity<?>>fromCallable(() -> handle(body, suppliedRequestId, authenticatedTenant))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    private ResponseEntity<?> handle(
+            ChatCompletionRequest body, String suppliedRequestId, String authenticatedTenant) {
+        validate(body);
+        var request = authenticatedTenant == null ? body : body.withTenant(authenticatedTenant);
         var requestId = suppliedRequestId == null || suppliedRequestId.isBlank()
                 ? UUID.randomUUID().toString()
                 : suppliedRequestId;
         var classification = classifierClient.classify(lastUserPrompt(request));
+        var plan = router.plan(request, classification);
         var semanticDecision = semanticCachePolicy.evaluate(request, classification);
         var tenantId = tenantId(request);
         var cacheMode = cacheMode(request);
@@ -54,27 +74,28 @@ public class ChatCompletionController {
             var cached = exactCache.get(tenantId, request);
             if (cached != null) {
                 return new ResponseEntity<>(cached,
-                    arbiterHeaders(requestId, cached.model(), classification, "hit-exact", semanticDecision), HttpStatus.OK);
+                    arbiterHeaders(requestId, cached.model(), plan, classification, "hit-exact", semanticDecision), HttpStatus.OK);
             }
                 if (semanticDecision.eligible()) {
                     var semanticCached = semanticFind(tenantId, classification.taskClass(), lastUserPrompt(request));
                 if (semanticCached != null) {
                     return new ResponseEntity<>(semanticCached,
-                        arbiterHeaders(requestId, semanticCached.model(), classification,
+                        arbiterHeaders(requestId, semanticCached.model(), plan, classification,
                             "hit-semantic", semanticDecision), HttpStatus.OK);
                 }
                 }
         }
         if (request.stream()) {
-            return streamResponse(request, requestId, classification, semanticDecision);
+            return streamResponse(request, requestId, plan, classification, semanticDecision);
         }
 
-        var completion = provider.complete(request);
+        var result = completions.complete(request, plan);
+        var completion = result.completion();
         var response = new ChatCompletionResponse(
                 "chat.completion",
                 requestId,
                 completion.model(),
-                List.of(new Choice(0, new Message("assistant", completion.content()), "stop")),
+                List.of(new Choice(0, new Message("assistant", completion.content()), completion.finishReason())),
                 new Usage(completion.promptTokens(), completion.completionTokens(),
                         completion.promptTokens() + completion.completionTokens()));
         if (cacheable) {
@@ -84,8 +105,12 @@ public class ChatCompletionController {
             }
         }
         var cacheResult = cacheable ? "miss" : "bypass";
-        return new ResponseEntity<>(response,
-            arbiterHeaders(requestId, completion.model(), classification, cacheResult, semanticDecision), HttpStatus.OK);
+        var headers = arbiterHeaders(requestId, completion.model(), plan, classification, cacheResult, semanticDecision);
+        headers.set("x-arbiter-provider", result.target().provider());
+        if (!result.failedTargets().isEmpty()) {
+            headers.set("x-arbiter-fallback-from", String.join(",", result.failedTargets()));
+        }
+        return new ResponseEntity<>(response, headers, HttpStatus.OK);
     }
 
     private ChatCompletionResponse semanticFind(String tenantId, String taskClass, String prompt) {
@@ -105,62 +130,105 @@ public class ChatCompletionController {
         }
     }
 
-    private ResponseEntity<Flux<String>> streamResponse(
-            ChatCompletionRequest request, String requestId, ClassificationResult classification,
-            SemanticCachePolicy.Decision semanticDecision) {
+    private ResponseEntity<Flux<ServerSentEvent<String>>> streamResponse(
+            ChatCompletionRequest request, String requestId, ModelRouter.RoutePlan plan,
+            ClassificationResult classification, SemanticCachePolicy.Decision semanticDecision) {
         var startedAt = System.nanoTime();
         var firstTokenAt = new long[] {0L};
-        var model = "fake-small";
-        var chunks = provider.stream(request)
-                .index()
-                .map(indexed -> {
+        var sentRole = new boolean[] {false};
+        var usage = new Integer[] {null, null};
+        var chosen = new AtomicReference<ModelRouter.Target>(plan.targets().get(0));
+        var chunks = completions.stream(request, plan, chosen)
+                .<String>handle((chunk, sink) -> {
+                    if (chunk.promptTokens() != null) {
+                        usage[0] = chunk.promptTokens();
+                    }
+                    if (chunk.completionTokens() != null) {
+                        usage[1] = chunk.completionTokens();
+                    }
+                    if (!chunk.hasText()) {
+                        return;
+                    }
                     if (firstTokenAt[0] == 0L) {
                         firstTokenAt[0] = System.nanoTime();
                     }
-                    var role = indexed.getT1() == 0 ? "\"role\":\"assistant\"," : "";
-                    var content = escapeJson(indexed.getT2());
-                    return "data: {\"id\":\"" + requestId
-                            + "\",\"object\":\"chat.completion.chunk\",\"model\":\"" + model
+                    var role = sentRole[0] ? "" : "\"role\":\"assistant\",";
+                    sentRole[0] = true;
+                    sink.next("{\"id\":\"" + requestId
+                            + "\",\"object\":\"chat.completion.chunk\",\"model\":\"" + escapeJson(chosen.get().model())
                             + "\",\"choices\":[{\"index\":0,\"delta\":{" + role
-                            + "\"content\":\"" + content + "\"},\"finish_reason\":null}]}\n\n";
+                            + "\"content\":\"" + escapeJson(chunk.text()) + "\"},\"finish_reason\":null}]}");
                 })
                 .concatWith(Flux.defer(() -> {
                     var endedAt = System.nanoTime();
                     var ttft = firstTokenAt[0] == 0L ? 0L : (firstTokenAt[0] - startedAt) / 1_000_000;
                     var total = (endedAt - startedAt) / 1_000_000;
                     return Flux.just(
-                            "data: {\"arbiter_metrics\":{\"ttft_ms\":" + ttft
-                                    + ",\"total_ms\":" + total + "}}\n\n",
-                            "data: [DONE]\n\n");
-                }));
+                            "{\"id\":\"" + requestId + "\",\"object\":\"chat.completion.chunk\",\"model\":\""
+                                    + escapeJson(chosen.get().model())
+                                    + "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                            "{\"arbiter_metrics\":{\"ttft_ms\":" + ttft
+                                    + ",\"total_ms\":" + total
+                                    + ",\"provider\":\"" + escapeJson(chosen.get().provider())
+                                    + "\",\"model\":\"" + escapeJson(chosen.get().model())
+                                    + "\",\"prompt_tokens\":" + usage[0]
+                                    + ",\"completion_tokens\":" + usage[1] + "}}",
+                            "[DONE]");
+                }))
+                .onErrorResume(error -> {
+                    LOGGER.warn("stream {} failed: {}", requestId, error.getMessage());
+                    return Flux.just(
+                            "{\"error\":{\"message\":\"upstream stream failed\",\"type\":\"upstream_error\"}}",
+                            "[DONE]");
+                })
+                .map(data -> ServerSentEvent.builder(data).build());
 
-        var headers = arbiterHeaders(requestId, model, classification, "bypass", semanticDecision);
+        var headers = arbiterHeaders(requestId, chosen.get().model(), plan, classification, "bypass", semanticDecision);
+        headers.set("x-arbiter-provider", chosen.get().provider());
         headers.setContentType(MediaType.TEXT_EVENT_STREAM);
         headers.set("x-arbiter-stream-metrics", "final-event");
         return new ResponseEntity<>(chunks, headers, HttpStatus.OK);
     }
 
         private HttpHeaders arbiterHeaders(
-                String requestId, String model, ClassificationResult classification, String cacheResult,
-                SemanticCachePolicy.Decision semanticDecision) {
+                String requestId, String model, ModelRouter.RoutePlan plan, ClassificationResult classification,
+                String cacheResult, SemanticCachePolicy.Decision semanticDecision) {
         var headers = new HttpHeaders();
         headers.set("x-arbiter-request-id", requestId);
         headers.set("x-arbiter-model", model);
-        headers.set("x-arbiter-tier", "small");
+        headers.set("x-arbiter-tier", plan.tier());
         headers.set("x-arbiter-cache", cacheResult);
         headers.set("x-arbiter-semantic-cache",
             semanticDecision.eligible() ? "eligible" : "denied:" + semanticDecision.reason());
         headers.set("x-arbiter-complexity", Double.toString(classification.complexity()));
         headers.set("x-arbiter-task-class", classification.taskClass());
         headers.set("x-arbiter-classifier-version", classification.classifierVersion());
-        headers.set("x-arbiter-escalated", Boolean.toString(classification.routeUp()));
+        headers.set("x-arbiter-escalated", Boolean.toString(plan.escalated()));
         headers.set("x-arbiter-cost-usd", "unpriced");
         headers.set("x-arbiter-baseline-cost-usd", "unpriced");
         return headers;
     }
 
     private String escapeJson(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
+        var escaped = new StringBuilder(value.length() + 8);
+        for (var i = 0; i < value.length(); i++) {
+            var c = value.charAt(i);
+            switch (c) {
+                case '"' -> escaped.append("\\\"");
+                case '\\' -> escaped.append("\\\\");
+                case '\n' -> escaped.append("\\n");
+                case '\r' -> escaped.append("\\r");
+                case '\t' -> escaped.append("\\t");
+                default -> {
+                    if (c < 0x20) {
+                        escaped.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        escaped.append(c);
+                    }
+                }
+            }
+        }
+        return escaped.toString();
     }
 
     private String lastUserPrompt(ChatCompletionRequest request) {

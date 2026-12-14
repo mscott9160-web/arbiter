@@ -95,6 +95,21 @@ class ChatCompletionControllerTest {
         assertThat(response.getBody()).contains("chat.completion.chunk");
         assertThat(response.getBody()).contains("arbiter_metrics");
         assertThat(response.getBody()).contains("[DONE]");
+
+        // Every SSE event must be exactly one data line holding JSON or [DONE], as OpenAI SDKs expect.
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var events = java.util.Arrays.stream(response.getBody().split("\n\n"))
+                .map(String::strip).filter(event -> !event.isEmpty()).toList();
+        assertThat(events).isNotEmpty();
+        for (var event : events) {
+            assertThat(event.lines().count()).as("single-line event: %s", event).isEqualTo(1);
+            assertThat(event).startsWith("data:").doesNotStartWith("data:data:");
+            var data = event.substring(5).strip();
+            if (!"[DONE]".equals(data)) {
+                org.assertj.core.api.Assertions.assertThatNoException().isThrownBy(() -> mapper.readTree(data));
+            }
+        }
+        assertThat(events.get(events.size() - 1)).isEqualTo("data:[DONE]");
     }
 
         @Test

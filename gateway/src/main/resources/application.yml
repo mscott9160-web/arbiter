@@ -1,0 +1,16 @@
+# Built-in defaults. Operators configure providers and tiers in arbiter.yml
+# (copy config/arbiter.example.yml) and supply secrets through environment variables.
+spring:
+  application:
+    name: arbiter-gateway
+  config:
+    import: optional:file:${ARBITER_CONFIG_FILE:./arbiter.yml}
+  datasource:
+    url: jdbc:postgresql://${ARBITER_POSTGRES_HOST:127.0.0.1}:${ARBITER_POSTGRES_PORT:15432}/${ARBITER_POSTGRES_DB:arbiter}
+    username: ${ARBITER_POSTGRES_USER:arbiter}
+    password: ${ARBITER_POSTGRES_PASSWORD:}
+
+arbiter:
+  auth:
+    enabled: ${ARBITER_AUTH_ENABLED:true}
+    api-keys: ${ARBITER_API_KEYS:}

@@ -3,6 +3,8 @@ info:
   title: Arbiter Inference Routing Gateway
   version: 0.1.0
   description: OpenAI-compatible contract for routed inference and cost attribution.
+security:
+  - bearerAuth: []
 paths:
   /v1/chat/completions:
     post:
@@ -20,11 +22,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChatCompletionResponse'
+          headers:
+            x-arbiter-tier:
+              description: small, medium, large, or pinned.
+              schema: {type: string}
+            x-arbiter-provider:
+              description: Provider that served the request.
+              schema: {type: string}
+            x-arbiter-fallback-from:
+              description: Comma-separated provider/model targets that failed before this one.
+              schema: {type: string}
+        '400':
+          description: The provider rejected the request (for example, prompt too long).
+        '401':
+          description: Missing or invalid gateway API key.
         '402':
           description: Request exceeds its hard cost budget.
         '422':
-          description: Invalid request.
+          description: Invalid request or unknown model.
+        '502':
+          description: Every target in the selected tier failed, or a provider rejected the gateway's credentials.
+        '503':
+          description: The classifier sidecar is unavailable.
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Gateway API key from ARBITER_API_KEYS; it determines the tenant.
   schemas:
     ChatCompletionRequest:
       type: object
@@ -32,7 +57,9 @@ components:
       properties:
         model:
           type: string
-          description: auto or a pinned tier such as tier:premium.
+          description: >-
+            auto (route by complexity), a tier name (small, medium, large),
+            or a pinned provider/model such as anthropic/model-id.
         messages:
           type: array
           minItems: 1
@@ -49,6 +76,9 @@ components:
         stream:
           type: boolean
           default: false
+        max_tokens:
+          type: integer
+          minimum: 1
         temperature:
           type: number
           minimum: 0

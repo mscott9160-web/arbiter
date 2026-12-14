@@ -15,3 +15,8 @@
 - 2026-09-11: Added an opt-in semantic cache adapter with cosine thresholding and a deterministic demo embedding boundary.
 - 2026-09-11: Added pgvector semantic-cache DDL and a reproducible near-miss cache-poisoning evaluation artifact.
 - 2026-09-12: Added the profile-gated JDBC/pgvector semantic-cache adapter and validated live nearest-neighbor and duplicate behavior.
+- 2026-12-14: Added OpenAI-compatible and Anthropic provider adapters with timeouts, streaming usage, and retryable/final error classification.
+- 2026-12-14: Added config-driven small/medium/large tier routing (auto, explicit tier, pinned provider/model) with ordered fallback on retryable failures.
+- 2026-12-14: Added per-tenant bearer API key auth, on by default; the key's tenant now scopes caching instead of the request body.
+- 2026-12-14: Fixed malformed SSE output (double `data:` prefixes) that broke OpenAI SDK streaming clients; moved blocking request work off the Netty event loop.
+- 2026-12-14: Fixed the packaged gateway failing to start without a datasource URL; it now reads ARBITER_POSTGRES_* settings.

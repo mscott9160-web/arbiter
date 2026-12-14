@@ -1,0 +1,4 @@
+# Test defaults: offline fake provider, auth off. Auth tests opt back in explicitly.
+arbiter:
+  auth:
+    enabled: false

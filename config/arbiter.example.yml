@@ -1,0 +1,45 @@
+# Arbiter gateway configuration.
+#
+# Copy to ./arbiter.yml (or point ARBITER_CONFIG_FILE at it). Keep secrets out of this
+# file: reference environment variables with ${VAR} as shown below.
+#
+# Clients call the gateway with model "auto" (route by prompt complexity), a tier
+# name ("small", "medium", "large"), or a pinned "provider/model".
+
+arbiter:
+  providers:
+    # Free local option: run Ollama (https://ollama.com) and `ollama pull <model>`.
+    - name: ollama
+      type: openai-compatible
+      base-url: http://localhost:11434/v1
+
+    # OpenAI, or any OpenAI-compatible API (Groq, OpenRouter, Together, vLLM,
+    # Gemini's OpenAI-compatible endpoint) by changing base-url.
+    - name: openai
+      type: openai-compatible
+      base-url: https://api.openai.com/v1
+      api-key: ${OPENAI_API_KEY}
+      timeout: 60s
+
+    - name: anthropic
+      type: anthropic
+      api-key: ${ANTHROPIC_API_KEY}
+      default-max-tokens: 1024   # Anthropic requires max_tokens; used when the client omits it
+
+  # Each tier is an ordered fallback list of provider/model targets. A target is
+  # skipped only on retryable failures (timeouts, 429, 5xx). Replace the
+  # <...> placeholders with model IDs from each provider's current model list.
+  tiers:
+    small:
+      - ollama/<small-local-model>
+      - openai/<cheap-openai-model>
+    medium:
+      - openai/<mid-openai-model>
+      - anthropic/<mid-anthropic-model>
+    large:
+      - anthropic/<top-anthropic-model>
+      - openai/<top-openai-model>
+
+  routing:
+    medium-threshold: 0.35   # classifier complexity at or above this -> medium
+    large-threshold: 0.60    # at or above this -> large
