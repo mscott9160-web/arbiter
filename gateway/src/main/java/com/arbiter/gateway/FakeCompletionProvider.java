@@ -24,9 +24,9 @@ public class FakeCompletionProvider implements CompletionProvider {
     @Override
     public ProviderCompletion complete(ChatCompletionRequest request, String model) {
         var lastMessage = request.messages().get(request.messages().size() - 1);
-        var content = "Fake provider response: " + lastMessage.content();
+        var content = "Fake provider response: " + lastMessage.text();
         var promptTokens = request.messages().stream()
-                .mapToInt(message -> message.content().length())
+                .mapToInt(message -> message.text().length())
                 .sum();
         return new ProviderCompletion(model, content, promptTokens, content.length(), "stop");
     }

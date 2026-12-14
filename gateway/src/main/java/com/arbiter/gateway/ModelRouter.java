@@ -41,6 +41,26 @@ public class ModelRouter {
     }
 
     public RoutePlan plan(ChatCompletionRequest request, ClassificationResult classification) {
+        var plan = unfiltered(request, classification);
+        var reasons = new ArrayList<String>();
+        var capable = new ArrayList<Target>();
+        for (var target : plan.targets()) {
+            var reason = registry.get(target.provider()).unsupported(request);
+            if (reason.isPresent()) {
+                reasons.add(reason.get());
+            } else {
+                capable.add(target);
+            }
+        }
+        if (capable.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "no target in tier " + plan.tier() + " supports this request: " + String.join("; ", reasons));
+        }
+        return capable.size() == plan.targets().size() ? plan
+                : new RoutePlan(plan.tier(), List.copyOf(capable), plan.escalated());
+    }
+
+    private RoutePlan unfiltered(ChatCompletionRequest request, ClassificationResult classification) {
         var model = request.model().trim();
         if ("auto".equals(model) || "arbiter/auto".equals(model)) {
             var tier = tierFor(classification, request.arbiter().minQualityTier());

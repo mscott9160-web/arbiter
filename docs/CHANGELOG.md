@@ -30,3 +30,7 @@
 - 2026-12-14: Management port 9090 with liveness/readiness probes (readiness covers Postgres and Redis) and Prometheus metrics for routing, fallbacks, cost, savings, and ledger backlog; graceful shutdown.
 - 2026-12-14: ARBITER_REDIS_URL and ARBITER_CLASSIFIER_URL are now actually read by the default profile.
 - 2026-12-14: CI runs a full-stack Compose smoke test; tagging vX.Y.Z publishes gateway and classifier images to GHCR.
+- 2026-12-14: OpenAI API passthrough: content parts (images), tools, tool_choice, tool calls and results, response_format, stop, top_p, seed, user and other fields are forwarded; responses and streams return tool_calls and the provider's finish_reason.
+- 2026-12-14: Anthropic adapter translates tools, tool turns (merged as Anthropic requires), images, stop sequences, top_p and user, and streams tool_use as OpenAI tool_call deltas.
+- 2026-12-14: Capability-aware routing skips targets that cannot honor a request (e.g. response_format on Anthropic) and returns 422 when none can.
+- 2026-12-14: Fixed the exact-cache key ignoring temperature, max_tokens and other parameters, which could serve one request's answer to a different request; the key now covers the whole canonical request. Semantic cache is denied for tools, images and output-shaping parameters.

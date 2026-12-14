@@ -74,6 +74,12 @@ components:
   schemas:
     ChatCompletionRequest:
       type: object
+      description: >-
+        OpenAI Chat Completions request. Fields not listed here (tools, tool_choice,
+        response_format, stop, top_p, seed, user, parallel_tool_calls, ...) are forwarded
+        to the provider. Targets whose API cannot honor a field are skipped; if none can,
+        the gateway returns 422. n must be 1.
+      additionalProperties: true
       required: [model, messages]
       properties:
         model:
@@ -86,14 +92,21 @@ components:
           minItems: 1
           items:
             type: object
-            additionalProperties: false
-            required: [role, content]
+            required: [role]
             properties:
               role:
                 type: string
-                enum: [system, user, assistant, tool]
+                enum: [system, developer, user, assistant, tool]
               content:
-                type: string
+                description: Text, an array of content parts (text, image_url), or null for an assistant message that only carries tool_calls.
+                oneOf:
+                  - type: string
+                  - type: array
+                    items: {type: object, required: [type]}
+                  - type: "null"
+              tool_call_id: {type: string}
+              name: {type: string}
+              tool_calls: {type: array, items: {type: object}}
         stream:
           type: boolean
           default: false
