@@ -44,6 +44,27 @@ paths:
           description: Every target in the selected tier failed, or a provider rejected the gateway's credentials.
         '503':
           description: The classifier sidecar is unavailable.
+  /v1/usage:
+    get:
+      operationId: getUsage
+      summary: Cost, savings, and token usage for the caller's tenant.
+      parameters:
+        - {name: from, in: query, schema: {type: string}, description: ISO-8601 instant or YYYY-MM-DD (UTC). Default 30 days before to.}
+        - {name: to, in: query, schema: {type: string}, description: Exclusive end. Default now.}
+        - {name: group_by, in: query, schema: {type: string, enum: [none, model, tier, provider, day], default: none}}
+      responses:
+        '200':
+          description: Usage report with totals and optional groups.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageReport'
+        '401':
+          description: Missing or invalid gateway API key.
+        '422':
+          description: Invalid window or group_by.
+        '503':
+          description: The ledger is disabled.
 components:
   securitySchemes:
     bearerAuth:
@@ -107,6 +128,33 @@ components:
             tenant_id:
               type: string
               minLength: 1
+    UsageRow:
+      type: object
+      required: [key, requests, cache_hits, fallbacks, prompt_tokens, completion_tokens,
+                 cost_usd, baseline_usd, savings_usd, savings_pct, unpriced_requests]
+      properties:
+        key: {type: string}
+        requests: {type: integer, minimum: 0}
+        cache_hits: {type: integer, minimum: 0}
+        fallbacks: {type: integer, minimum: 0}
+        prompt_tokens: {type: integer, minimum: 0}
+        completion_tokens: {type: integer, minimum: 0}
+        cost_usd: {type: string, description: Decimal USD for priced requests.}
+        baseline_usd: {type: string}
+        savings_usd: {type: string}
+        savings_pct: {type: [number, "null"]}
+        unpriced_requests: {type: integer, minimum: 0}
+    UsageReport:
+      type: object
+      required: [object, tenant_id, from, to, group_by, totals, groups]
+      properties:
+        object: {type: string, example: usage.report}
+        tenant_id: {type: string}
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        group_by: {type: string}
+        totals: {$ref: '#/components/schemas/UsageRow'}
+        groups: {type: array, items: {$ref: '#/components/schemas/UsageRow'}}
     ChatCompletionResponse:
       type: object
       required: [object, id, model, choices, usage]

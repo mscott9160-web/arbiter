@@ -4,18 +4,36 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master]
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: arbiter
+          POSTGRES_PASSWORD: arbiter_ci_only
+          POSTGRES_DB: arbiter
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U arbiter -d arbiter"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-      - name: Run gateway tests
+          cache: maven
+      - name: Run gateway tests (including Postgres ledger tests)
+        env:
+          ARBITER_TEST_POSTGRES_URL: jdbc:postgresql://127.0.0.1:5432/arbiter
+          ARBITER_TEST_POSTGRES_USER: arbiter
+          ARBITER_TEST_POSTGRES_PASSWORD: arbiter_ci_only
         run: mvn -f gateway/pom.xml test -B
       - uses: actions/setup-python@v5
         with:
@@ -24,5 +42,7 @@ jobs:
         run: python -m pip install -r classifier-svc/requirements.txt
       - name: Run classifier tests
         run: python -m pytest classifier-svc/tests
-      - name: Run smoke check
-        run: python scripts/smoke.py
+      - name: Run contract and smoke checks
+        run: |
+          python scripts/contract_check.py
+          python scripts/smoke.py

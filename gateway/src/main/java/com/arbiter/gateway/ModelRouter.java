@@ -59,6 +59,11 @@ public class ModelRouter {
                         + registry.names());
     }
 
+    /** Primary large-tier target: the "always use the premium model" cost baseline. */
+    public Target baselineTarget() {
+        return tiers.get("large").get(0);
+    }
+
     String tierFor(ClassificationResult classification, String minQualityTier) {
         var complexity = classification.complexity();
         var index = complexity >= routing.getLargeThreshold() ? 2
