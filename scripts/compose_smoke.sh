@@ -82,11 +82,10 @@ docker compose exec -T gateway curl -fsS http://127.0.0.1:9090/actuator/health/r
   || fail "gateway readiness is not UP"
 code=$(curl -s -o /dev/null -w '%{http_code}' "${GATEWAY}/actuator/prometheus")
 [ "$code" = "404" ] || fail "actuator must not be served on the public port (got ${code})"
-for service in postgres redis classifier; do
-  if docker compose port "$service" 5432 >/dev/null 2>&1 || docker compose port "$service" 6379 >/dev/null 2>&1 \
-     || docker compose port "$service" 8001 >/dev/null 2>&1; then
-    fail "${service} is published to the host"
-  fi
-done
+# Published ports show up as host->container mappings; only the gateway may have any.
+published=$(docker compose ps --format '{{.Service}} {{.Ports}}' | grep -- '->' | awk '{print $1}' | sort -u)
+[ "$published" = "gateway" ] || fail "only the gateway should publish ports, found: ${published}"
+docker compose ps --format '{{.Service}} {{.Ports}}' | grep '^gateway' | grep -q '127.0.0.1:18080->8080' \
+  || fail "gateway should be published on 127.0.0.1 only"
 
 echo "COMPOSE_SMOKE_OK"
