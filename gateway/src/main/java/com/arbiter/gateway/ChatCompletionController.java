@@ -30,16 +30,19 @@ public class ChatCompletionController {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatCompletionController.class);
     private final ModelRouter router;
     private final RoutedCompletionService completions;
+    private final LedgerRecorder ledger;
     private final ClassifierClient classifierClient;
     private final ExactCache exactCache;
     private final SemanticCachePolicy semanticCachePolicy;
     private final Optional<SemanticCache> semanticCache;
 
     public ChatCompletionController(
-            ModelRouter router, RoutedCompletionService completions, ClassifierClient classifierClient,
+            ModelRouter router, RoutedCompletionService completions, LedgerRecorder ledger,
+            ClassifierClient classifierClient,
             ExactCache exactCache, SemanticCachePolicy semanticCachePolicy, Optional<SemanticCache> semanticCache) {
         this.router = router;
         this.completions = completions;
+        this.ledger = ledger;
         this.classifierClient = classifierClient;
         this.exactCache = exactCache;
         this.semanticCachePolicy = semanticCachePolicy;
@@ -59,11 +62,10 @@ public class ChatCompletionController {
 
     private ResponseEntity<?> handle(
             ChatCompletionRequest body, String suppliedRequestId, String authenticatedTenant) {
+        var startedAt = System.nanoTime();
         validate(body);
         var request = authenticatedTenant == null ? body : body.withTenant(authenticatedTenant);
-        var requestId = suppliedRequestId == null || suppliedRequestId.isBlank()
-                ? UUID.randomUUID().toString()
-                : suppliedRequestId;
+        var requestId = requestId(suppliedRequestId);
         var classification = classifierClient.classify(lastUserPrompt(request));
         var plan = router.plan(request, classification);
         var semanticDecision = semanticCachePolicy.evaluate(request, classification);
@@ -73,12 +75,15 @@ public class ChatCompletionController {
         if (cacheable && !"refresh".equals(cacheMode)) {
             var cached = exactCache.get(tenantId, request);
             if (cached != null) {
+                recordCacheHit(requestId, tenantId, request, plan, classification, cached, "hit-exact", startedAt);
                 return new ResponseEntity<>(cached,
                     arbiterHeaders(requestId, cached.model(), plan, classification, "hit-exact", semanticDecision), HttpStatus.OK);
             }
                 if (semanticDecision.eligible()) {
                     var semanticCached = semanticFind(tenantId, classification.taskClass(), lastUserPrompt(request));
                 if (semanticCached != null) {
+                    recordCacheHit(requestId, tenantId, request, plan, classification, semanticCached,
+                            "hit-semantic", startedAt);
                     return new ResponseEntity<>(semanticCached,
                         arbiterHeaders(requestId, semanticCached.model(), plan, classification,
                             "hit-semantic", semanticDecision), HttpStatus.OK);
@@ -86,7 +91,7 @@ public class ChatCompletionController {
                 }
         }
         if (request.stream()) {
-            return streamResponse(request, requestId, plan, classification, semanticDecision);
+            return streamResponse(request, requestId, tenantId, plan, classification, semanticDecision, startedAt);
         }
 
         var result = completions.complete(request, plan);
@@ -105,6 +110,9 @@ public class ChatCompletionController {
             }
         }
         var cacheResult = cacheable ? "miss" : "bypass";
+        ledger.record(new LedgerRecorder.Entry(requestId, tenantId, request.model(), plan, classification,
+                result.target().toString(), result.failedTargets(), cacheResult, false,
+                completion.promptTokens(), completion.completionTokens(), elapsedMs(startedAt), null));
         var headers = arbiterHeaders(requestId, completion.model(), plan, classification, cacheResult, semanticDecision);
         headers.set("x-arbiter-provider", result.target().provider());
         if (!result.failedTargets().isEmpty()) {
@@ -131,9 +139,8 @@ public class ChatCompletionController {
     }
 
     private ResponseEntity<Flux<ServerSentEvent<String>>> streamResponse(
-            ChatCompletionRequest request, String requestId, ModelRouter.RoutePlan plan,
-            ClassificationResult classification, SemanticCachePolicy.Decision semanticDecision) {
-        var startedAt = System.nanoTime();
+            ChatCompletionRequest request, String requestId, String tenantId, ModelRouter.RoutePlan plan,
+            ClassificationResult classification, SemanticCachePolicy.Decision semanticDecision, long startedAt) {
         var firstTokenAt = new long[] {0L};
         var sentRole = new boolean[] {false};
         var usage = new Integer[] {null, null};
@@ -163,6 +170,12 @@ public class ChatCompletionController {
                     var endedAt = System.nanoTime();
                     var ttft = firstTokenAt[0] == 0L ? 0L : (firstTokenAt[0] - startedAt) / 1_000_000;
                     var total = (endedAt - startedAt) / 1_000_000;
+                    var served = chosen.get();
+                    var failed = plan.targets().subList(0, plan.targets().indexOf(served)).stream()
+                            .map(ModelRouter.Target::toString).toList();
+                    ledger.record(new LedgerRecorder.Entry(requestId, tenantId, request.model(), plan,
+                            classification, served.toString(), failed, "bypass", true,
+                            usage[0] == null ? 0 : usage[0], usage[1] == null ? 0 : usage[1], total, ttft));
                     return Flux.just(
                             "{\"id\":\"" + requestId + "\",\"object\":\"chat.completion.chunk\",\"model\":\""
                                     + escapeJson(chosen.get().model())
@@ -237,6 +250,44 @@ public class ChatCompletionController {
                 .reduce((first, second) -> second)
                 .map(ChatCompletionRequest.Message::content)
                 .orElse(request.messages().get(request.messages().size() - 1).content());
+    }
+
+    private void recordCacheHit(String requestId, String tenantId, ChatCompletionRequest request,
+            ModelRouter.RoutePlan plan, ClassificationResult classification, ChatCompletionResponse cached,
+            String cacheResult, long startedAt) {
+        try {
+            var usage = cached.usage();
+            // Attribute the hit to the model that originally produced the cached answer.
+            var origin = plan.targets().stream()
+                    .filter(target -> target.model().equals(cached.model()))
+                    .map(ModelRouter.Target::toString)
+                    .findFirst()
+                    .orElse("cache/" + cached.model());
+            ledger.record(new LedgerRecorder.Entry(requestId, tenantId, request.model(), plan, classification,
+                    origin, List.of(), cacheResult, false,
+                    usage == null ? 0 : usage.prompt_tokens(), usage == null ? 0 : usage.completion_tokens(),
+                    elapsedMs(startedAt), null));
+        } catch (RuntimeException error) {
+            // Ledger bookkeeping must never fail a request that was otherwise served.
+            LOGGER.warn("could not record cache hit {}: {}", requestId, error.getMessage());
+        }
+    }
+
+    private static long elapsedMs(long startedAt) {
+        return (System.nanoTime() - startedAt) / 1_000_000;
+    }
+
+    private static String requestId(String supplied) {
+        if (supplied == null || supplied.isBlank()) {
+            return UUID.randomUUID().toString();
+        }
+        try {
+            // The ledger keys on UUID; normalize so equivalent spellings are one request.
+            return UUID.fromString(supplied.trim()).toString();
+        } catch (IllegalArgumentException error) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "x-arbiter-request-id must be a UUID");
+        }
     }
 
     private String tenantId(ChatCompletionRequest request) {

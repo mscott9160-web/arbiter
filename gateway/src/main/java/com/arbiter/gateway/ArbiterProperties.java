@@ -20,6 +20,24 @@ public class ArbiterProperties {
     private Map<String, List<String>> tiers = new LinkedHashMap<>();
     private Routing routing = new Routing();
     private Auth auth = new Auth();
+    private Ledger ledger = new Ledger();
+    private Pricing pricing = new Pricing();
+
+    public Ledger getLedger() {
+        return ledger;
+    }
+
+    public void setLedger(Ledger ledger) {
+        this.ledger = ledger;
+    }
+
+    public Pricing getPricing() {
+        return pricing;
+    }
+
+    public void setPricing(Pricing pricing) {
+        this.pricing = pricing;
+    }
 
     public List<Provider> getProviders() {
         return providers;
@@ -170,6 +188,67 @@ public class ArbiterProperties {
 
         public void setApiKeys(String apiKeys) {
             this.apiKeys = apiKeys;
+        }
+    }
+
+    public static class Ledger {
+        private boolean enabled = true;
+        private int batchSize = 100;
+        private Duration flushInterval = Duration.ofSeconds(1);
+        private int maxAttempts = 3;
+        private int queueCapacity = 10_000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public Duration getFlushInterval() {
+            return flushInterval;
+        }
+
+        public void setFlushInterval(Duration flushInterval) {
+            this.flushInterval = flushInterval;
+        }
+
+        public int getMaxAttempts() {
+            return maxAttempts;
+        }
+
+        public void setMaxAttempts(int maxAttempts) {
+            this.maxAttempts = maxAttempts;
+        }
+
+        public int getQueueCapacity() {
+            return queueCapacity;
+        }
+
+        public void setQueueCapacity(int queueCapacity) {
+            this.queueCapacity = queueCapacity;
+        }
+    }
+
+    public static class Pricing {
+        /** Path to a human-reviewed pricing YAML file; empty means every request is unpriced. */
+        private String file = "";
+
+        public String getFile() {
+            return file;
+        }
+
+        public void setFile(String file) {
+            this.file = file;
         }
     }
 }

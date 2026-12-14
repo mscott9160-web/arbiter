@@ -1,4 +1,9 @@
-# Test defaults: offline fake provider, auth off. Auth tests opt back in explicitly.
+# Test defaults: offline fake provider, auth off, no database. Tests opt in explicitly.
+spring:
+  flyway:
+    enabled: false
 arbiter:
   auth:
+    enabled: false
+  ledger:
     enabled: false
