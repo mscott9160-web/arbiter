@@ -30,3 +30,6 @@
 - 2026-12-14: Management port 9090 with liveness/readiness probes (readiness covers Postgres and Redis) and Prometheus metrics for routing, fallbacks, cost, savings, and ledger backlog; graceful shutdown.
 - 2026-12-14: ARBITER_REDIS_URL and ARBITER_CLASSIFIER_URL are now actually read by the default profile.
 - 2026-12-14: CI runs a full-stack Compose smoke test; tagging vX.Y.Z publishes gateway and classifier images to GHCR.
+- 2026-12-15: Added the routing-quality harness (eval/routing): 48 labeled prompts, per-tier answers through the gateway, a judge with randomized answer order, verified-rate costing, offline threshold simulation, and a recommendation for the cheapest thresholds meeting a quality target.
+- 2026-12-15: Responses carry x-arbiter-route-up (the classifier's recommendation, even when the client chose a tier).
+- 2026-12-15: Finding: the heuristic classifier does not separate prompt difficulty (hard over easy ranking 0.66; every hard prompt scores below the default medium threshold).

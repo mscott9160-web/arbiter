@@ -9,3 +9,6 @@ __pycache__/
 
 # Local gateway config (copy of config/arbiter.example.yml)
 /arbiter.yml
+
+# Routing evaluation outputs
+/eval/routing/out/
