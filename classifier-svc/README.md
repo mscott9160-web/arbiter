@@ -27,6 +27,8 @@ classifier is unsure, it pays for the stronger model.
 | `ARBITER_ROUTE_UP_MARGIN` | `0.05` | How far below a threshold counts as uncertain |
 
 Bad settings or a bad weights file stop the service at startup rather than scoring wrongly.
+Only the first 20,000 characters of a prompt are scored, and every pattern runs in
+linear time, so a crafted prompt cannot tie up the service.
 
 ## How well it works
 
@@ -36,8 +38,8 @@ Measured on `eval/routing/prompts.jsonl` (48 prompts, never used in training):
 | --- | --- | --- |
 | Hard ranked above easy | 0.66 | 0.995 |
 | Medium ranked above easy | 0.64 | 0.95 |
-| Hard ranked above medium | 0.57 | 0.90 |
-| Routed to the labeled tier (with route-up) | 27% | 75% |
+| Hard ranked above medium | 0.57 | 0.91 |
+| Routed to the labeled tier (with route-up) | 27% | 77% |
 | Hard prompts sent to small | 15 of 15 | 0 of 15 |
 
 Reproduce with `python eval/routing/run_eval.py --classifier-only` (add

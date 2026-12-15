@@ -162,6 +162,7 @@ def answer(gateway: Gateway, tiers: dict[str, list[str]], prices: dict[str, dict
         "complexity": float(headers.get("x-arbiter-complexity", "nan")),
         "route_up": headers.get("x-arbiter-route-up", "false") == "true",
         "task_class": headers.get("x-arbiter-task-class"),
+        "classifier_version": headers.get("x-arbiter-classifier-version"),
     }
 
 
@@ -210,6 +211,10 @@ def run_live(args: argparse.Namespace) -> tuple[list[dict[str, Any]], tuple[floa
         reference = next((t for t in TIERS if "complexity" in result["tiers"][t]), None)
         result["complexity"] = result["tiers"][reference]["complexity"] if reference else 1.0
         result["route_up"] = any(result["tiers"][t].get("route_up") for t in TIERS)
+        version = next((result["tiers"][t].get("classifier_version") for t in TIERS
+                        if result["tiers"][t].get("classifier_version")), "")
+        if version.startswith("learned-"):
+            result["route_up_margin"] = args.route_up_margin
         for tier in ("small", "medium"):
             entry = result["tiers"][tier]
             if entry.get("error") or large.get("error"):
@@ -259,6 +264,7 @@ def run_dry(args: argparse.Namespace) -> tuple[list[dict[str, Any]], tuple[float
             tiers[tier] = entry
         results.append({"id": prompt["id"], "category": prompt["category"], "difficulty": prompt["difficulty"],
                         "complexity": classification.complexity, "route_up": classification.uncertainty_band,
+                        **({"route_up_margin": scorer.margin} if scorer.model else {}),
                         "tiers": tiers})
     notes = ["DRY RUN: synthetic answer quality and demo prices. This checks the pipeline only; "
              "it is not a measurement of any model."]
@@ -289,6 +295,9 @@ def main() -> int:
                         help="score prompts with the local classifier only (no gateway, no cost)")
     parser.add_argument("--classifier", choices=("learned", "heuristic"), default="learned",
                         help="local classifier for --dry-run and --classifier-only (default learned)")
+    parser.add_argument("--route-up-margin", type=float, default=0.05,
+                        help="the classifier's ARBITER_ROUTE_UP_MARGIN, used to re-evaluate route-up "
+                             "for each threshold candidate (default 0.05)")
     args = parser.parse_args()
 
     if args.classifier_only:

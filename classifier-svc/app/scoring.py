@@ -42,8 +42,8 @@ class Scorer:
             raise ValueError("ARBITER_CLASSIFIER_MODE must be learned or heuristic")
         thresholds = tuple(sorted(float(x) for x in env.get("ARBITER_ROUTE_UP_THRESHOLDS", "0.35,0.60").split(",")))
         margin = float(env.get("ARBITER_ROUTE_UP_MARGIN", "0.05"))
-        if not all(0.0 < t <= 1.0 for t in thresholds) or not 0.0 <= margin < 0.5:
-            raise ValueError("route-up thresholds must be in (0, 1] and the margin in [0, 0.5)")
+        if not all(0.0 <= t <= 1.0 for t in thresholds) or not 0.0 <= margin < 0.5:
+            raise ValueError("route-up thresholds must be in [0, 1] and the margin in [0, 0.5)")
         model = LearnedModel.load(Path(env.get("ARBITER_CLASSIFIER_WEIGHTS", DEFAULT_WEIGHTS))) if mode == "learned" else None
         return cls(mode=mode, model=model, thresholds=thresholds, margin=margin)
 

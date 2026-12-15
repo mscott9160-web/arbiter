@@ -1,5 +1,8 @@
 """Writes train_prompts.jsonl. Kept as code so the set is easy to review in one diff."""
 import json
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent / "train_prompts.jsonl"
 
 E, M, H = "easy", "medium", "hard"
 P = [
@@ -163,7 +166,7 @@ P = [
 ("design", H, "Propose a migration plan to move a nightly batch job that settles payments into a real-time event-driven system without downtime or double settlement, including how you would run both in parallel and cut over."),
 ]
 seen = set()
-with open("train_prompts.jsonl", "w", encoding="utf-8") as out:
+with OUT.open("w", encoding="utf-8", newline="\n") as out:
     counts = {}
     for category, difficulty, prompt in P:
         assert prompt not in seen, prompt

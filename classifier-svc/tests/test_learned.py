@@ -111,3 +111,38 @@ def test_bad_weights_file_is_rejected(tmp_path):
     path.write_text(json.dumps({"format": 2, "model": "ridge"}), encoding="utf-8")
     with pytest.raises(ValueError):
         Scorer.from_env({"ARBITER_CLASSIFIER_WEIGHTS": str(path)})
+
+
+@pytest.mark.parametrize("prompt", ["why " * 4_900, "a" + "." * 19_000 + "x", "1) " * 6_500, "o(" * 9_900,
+                                    "a" + "." * 500_000 + "x"])
+def test_adversarial_prompts_score_quickly(prompt):
+    import time
+
+    model = LearnedModel.load()
+    start = time.perf_counter()
+    model.score(prompt)
+    assert time.perf_counter() - start < 0.5
+
+
+def test_big_o_notation_is_detected():
+    from app.features import structural_features
+
+    assert structural_features("Do it in O(n) time.")["complexity_terms"] == 1.0
+    assert structural_features("Get and put in O(1)")["complexity_terms"] == 1.0
+    assert structural_features("Why does it hang, and how do I fix it?")["explain_why"] == 1.0
+
+
+def test_zero_threshold_is_allowed():
+    scorer = Scorer.from_env({"ARBITER_ROUTE_UP_THRESHOLDS": "0,0.60"})
+    assert scorer.thresholds == (0.0, 0.60)
+
+
+@pytest.mark.parametrize("field", ["scale", "weight"])
+def test_weights_with_bad_numbers_are_rejected(tmp_path, field):
+    data = json.loads(DEFAULT_WEIGHTS.read_text(encoding="utf-8"))
+    name = next(iter(data["structural"]))
+    data["structural"][name][field] = 0 if field == "scale" else float("nan")
+    path = tmp_path / "weights.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        LearnedModel.load(path)

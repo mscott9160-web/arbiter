@@ -54,8 +54,8 @@ These 48 prompts were never used for training. Against the old heuristic:
 | --- | --- | --- |
 | Hard ranked above easy | 0.66 | 0.995 |
 | Medium ranked above easy | 0.64 | 0.95 |
-| Hard ranked above medium | 0.57 | 0.90 |
-| Routed to the labeled tier (default thresholds, with route-up) | 27% | 75% |
+| Hard ranked above medium | 0.57 | 0.91 |
+| Routed to the labeled tier (default thresholds, with route-up) | 27% | 77% |
 | Hard prompts sent to the small tier | 15 of 15 | 0 of 15 |
 | Easy prompts sent to the large tier | 0 of 13 | 0 of 13 |
 
