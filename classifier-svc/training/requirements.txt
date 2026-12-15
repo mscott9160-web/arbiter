@@ -1,0 +1,3 @@
+# Offline training only; the service does not install these.
+numpy>=2,<3
+scikit-learn>=1.5,<2

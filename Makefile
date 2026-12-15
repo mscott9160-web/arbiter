@@ -1,4 +1,4 @@
-.PHONY: eval-classifier eval-dry-run smoke gateway-test gateway-pgvector classifier-test cache-eval dev up down
+.PHONY: classifier-train eval-classifier eval-dry-run smoke gateway-test gateway-pgvector classifier-test cache-eval dev up down
 
 smoke:
 	python scripts/smoke.py
@@ -34,3 +34,7 @@ eval-classifier:
 
 eval-dry-run:
 	python eval/routing/run_eval.py --dry-run --out /tmp/arbiter-eval
+
+classifier-train:
+	python -m pip install -q -r classifier-svc/training/requirements.txt
+	python classifier-svc/training/train.py

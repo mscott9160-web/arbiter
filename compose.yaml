@@ -54,6 +54,11 @@ services:
     build:
       context: ./classifier-svc
     restart: unless-stopped
+    environment:
+      ARBITER_CLASSIFIER_MODE: ${ARBITER_CLASSIFIER_MODE:-learned}
+      # Keep equal to arbiter.routing medium/large thresholds in arbiter.yml.
+      ARBITER_ROUTE_UP_THRESHOLDS: ${ARBITER_ROUTE_UP_THRESHOLDS:-0.35,0.60}
+      ARBITER_ROUTE_UP_MARGIN: ${ARBITER_ROUTE_UP_MARGIN:-0.05}
 
   postgres:
     image: pgvector/pgvector:pg16

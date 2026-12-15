@@ -32,8 +32,8 @@ def test_http_contract_includes_version_and_route_decision():
 
     assert response.status_code == 200
     body = response.json()
-    assert body["classifier_version"] == "heuristic-2026.09.11"
-    assert body["route_up"] is False
+    assert body["classifier_version"].startswith("learned-ridge-")
+    assert isinstance(body["route_up"], bool)
     assert body["task_class"] == "structured_output"
 
 

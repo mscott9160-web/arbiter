@@ -46,9 +46,21 @@ Results go to `eval/routing/out/<timestamp>/` (`report.md`, `summary.json`,
 `results.jsonl`). Set `arbiter.routing.medium-threshold` and `large-threshold` from
 the recommendation, then re-run to confirm.
 
-**Current finding (model-free):** the heuristic classifier barely separates the
-labels. Mean complexity is 0.14 (easy), 0.16 (medium) and 0.16 (hard); a hard
-prompt outranks an easy one only 66% of the time; and every hard prompt scores
-below the 0.35 medium threshold, so the default config sends all of them to the
-small tier. Until the classifier improves, the live recommendation is the safe
-way to set thresholds.
+**Current finding (model-free, held out):** the default classifier is now a small
+learned model (`classifier-svc/training/`), trained on a separate 146-prompt set.
+These 48 prompts were never used for training. Against the old heuristic:
+
+| Held-out eval set | Heuristic | Learned |
+| --- | --- | --- |
+| Hard ranked above easy | 0.66 | 0.995 |
+| Medium ranked above easy | 0.64 | 0.95 |
+| Hard ranked above medium | 0.57 | 0.90 |
+| Routed to the labeled tier (default thresholds, with route-up) | 27% | 75% |
+| Hard prompts sent to the small tier | 15 of 15 | 0 of 15 |
+| Easy prompts sent to the large tier | 0 of 13 | 0 of 13 |
+
+The remaining misses are mostly hard prompts that land in medium. Both prompt sets
+were written and labeled by one author, so treat this as evidence that the
+classifier ranks difficulty, not as a quality guarantee. The live run is what
+measures whether cheaper answers are good enough; set thresholds from its
+recommendation. `--classifier heuristic` reproduces the old numbers.

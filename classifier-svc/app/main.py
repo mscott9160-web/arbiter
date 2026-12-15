@@ -3,9 +3,10 @@ from pydantic import BaseModel, Field
 import hashlib
 import math
 
-from app.heuristics import CLASSIFIER_VERSION, classify_prompt
+from app.scoring import Scorer
 
-app = FastAPI(title="Arbiter Classifier Service", version="0.1.0")
+app = FastAPI(title="Arbiter Classifier Service", version="0.2.0")
+scorer = Scorer.from_env()
 
 
 class ClassifyRequest(BaseModel):
@@ -32,19 +33,19 @@ class EmbedResponse(BaseModel):
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "service": "classifier-svc"}
+    return {"status": "ok", "service": "classifier-svc", "classifier_version": scorer.version}
 
 
 @app.post("/classify", response_model=ClassifyResponse)
 def classify(request: ClassifyRequest) -> ClassifyResponse:
     try:
-        result = classify_prompt(request.prompt)
+        result = scorer.classify(request.prompt)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return ClassifyResponse(
         complexity=result.complexity,
         task_class=result.task_class,
-        classifier_version=CLASSIFIER_VERSION,
+        classifier_version=result.version,
         uncertainty_band=result.uncertainty_band,
         route_up=result.uncertainty_band,
         features=result.features,

@@ -52,3 +52,4 @@ arbiter:
   routing:
     medium-threshold: 0.35   # classifier complexity at or above this -> medium
     large-threshold: 0.60    # at or above this -> large
+    # If you change these, set ARBITER_ROUTE_UP_THRESHOLDS for the classifier to match.

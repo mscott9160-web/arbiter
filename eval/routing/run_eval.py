@@ -233,16 +233,19 @@ def run_live(args: argparse.Namespace) -> tuple[list[dict[str, Any]], tuple[floa
 
 
 def run_dry(args: argparse.Namespace) -> tuple[list[dict[str, Any]], tuple[float, float], list[str]]:
-    """Exercise the whole pipeline offline. Complexity comes from the real heuristic
-    classifier; answer quality is synthetic (small passes easy prompts, medium passes
-    easy and medium), so the numbers say nothing about real models."""
+    """Exercise the whole pipeline offline. Complexity comes from the real local
+    classifier (--classifier picks learned or heuristic). Answer quality is synthetic
+    (small passes easy prompts, medium passes easy and medium), so the numbers say
+    nothing about real models."""
     sys.path.insert(0, str(ROOT / "classifier-svc"))
-    from app.heuristics import classify_prompt  # type: ignore[import-not-found]
+    from app.scoring import Scorer  # type: ignore[import-not-found]
+
+    scorer = Scorer.from_env({"ARBITER_CLASSIFIER_MODE": args.classifier})
 
     prices = {"demo/small": ("0.10", "0.50"), "demo/medium": ("1.00", "5.00"), "demo/large": ("4.00", "20.00")}
     results = []
     for prompt in load_prompts(args.prompts, args.limit):
-        heuristic = classify_prompt(prompt["prompt"])
+        classification = scorer.classify(prompt["prompt"])
         passes = {"small": prompt["difficulty"] == "easy", "medium": prompt["difficulty"] in ("easy", "medium")}
         tiers = {}
         for tier in TIERS:
@@ -255,7 +258,7 @@ def run_dry(args: argparse.Namespace) -> tuple[list[dict[str, Any]], tuple[float
                                   "reason": "synthetic: " + ("passes" if passes[tier] else "falls short")}
             tiers[tier] = entry
         results.append({"id": prompt["id"], "category": prompt["category"], "difficulty": prompt["difficulty"],
-                        "complexity": heuristic.complexity, "route_up": heuristic.uncertainty_band,
+                        "complexity": classification.complexity, "route_up": classification.uncertainty_band,
                         "tiers": tiers})
     notes = ["DRY RUN: synthetic answer quality and demo prices. This checks the pipeline only; "
              "it is not a measurement of any model."]
@@ -283,14 +286,17 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=HERE / "out")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--classifier-only", action="store_true",
-                        help="score prompts with the local heuristic classifier only (no gateway, no cost)")
+                        help="score prompts with the local classifier only (no gateway, no cost)")
+    parser.add_argument("--classifier", choices=("learned", "heuristic"), default="learned",
+                        help="local classifier for --dry-run and --classifier-only (default learned)")
     args = parser.parse_args()
 
     if args.classifier_only:
         results, thresholds, _ = run_dry(args)
         from analyze import separation_markdown
 
-        text = "\n".join(["# Classifier separation", ""] + separation_markdown(results, thresholds))
+        text = "\n".join([f"# Classifier separation ({args.classifier})", ""]
+                         + separation_markdown(results, thresholds))
         print(text)
         return 0
     if args.dry_run:
