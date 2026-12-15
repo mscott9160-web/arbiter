@@ -90,6 +90,8 @@ The gateway speaks the OpenAI Chat Completions API, so existing OpenAI SDK clien
 | `small` / `medium` / `large` | That tier directly |
 | `provider/model` | Pinned to one target, no routing or fallback |
 
+**OpenAI API coverage.** Requests pass through close to verbatim: content-part arrays (text and `image_url`), `tools`/`tool_choice`/`parallel_tool_calls`, tool calls and tool results, `response_format`, `stop`, `top_p`, `seed`, `user`, and `max_completion_tokens`. Responses and streams return `tool_calls` (streamed as OpenAI-style deltas) and the real `finish_reason`. The Anthropic adapter translates tools, tool turns, images (base64 data URLs and https URLs), `stop` and `top_p`; requests using features Anthropic has no equivalent for (`response_format`, `logprobs`, `logit_bias`, audio, legacy `functions`) skip Anthropic targets, and the gateway returns `422` if no target in the tier can serve them. `n` must be 1.
+
 Each tier is an ordered list of targets. The gateway falls back to the next target only on retryable failures (timeouts, connection errors, 408, 409, 429, 5xx). Client errors such as an oversized prompt return `400` without trying other targets. Streams fall back only before the first token, so a response never mixes two models. Responses carry `x-arbiter-tier`, `x-arbiter-provider`, `x-arbiter-model`, and `x-arbiter-fallback-from` when a fallback happened; streams report the serving provider, model, and token usage in the final `arbiter_metrics` event.
 
 **Auth.** Auth is on by default and the gateway refuses to start without keys. Set `ARBITER_API_KEYS=tenant:key[,tenant:key]` with keys of at least 24 characters (`openssl rand -hex 24`). Clients send `Authorization: Bearer <key>`. The tenant bound to the key scopes caching and attribution; any `x_arbiter.tenant_id` in the request body is ignored when auth is on. `/health` stays open. Use `ARBITER_AUTH_ENABLED=false` only for local development.
@@ -100,6 +102,23 @@ from openai import OpenAI
 client = OpenAI(base_url="http://localhost:8080/v1", api_key="<your arbiter key>")
 reply = client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "hi"}])
 ```
+
+## Budgets and limits
+
+- **Per-request budget:** `x_arbiter.max_cost_usd` is a hard ceiling checked before any provider is called. For each target, the gateway prices a deliberately high estimate of the prompt (about bytes / 3, plus a fixed allowance per image) plus the output cap at that target's verified rate. Targets that could exceed the budget, or that have no verified price, are skipped. If the request sets no `max_tokens`, the gateway sets the largest value that fits (at most 4096). If no target fits, the response is `402` and nothing is spent. Cache hits are free and always allowed.
+- **Rate limit:** `arbiter.limits.requests-per-minute` per tenant, with optional per-tenant overrides; `429` with `Retry-After`. Each gateway replica enforces its own bucket.
+- **Daily spend cap:** `arbiter.limits.daily-spend-usd` per tenant (UTC day, priced cost from the ledger); `402` once reached. It reads the ledger every `spend-check-interval` (default 15s), so it can overshoot by what is spent within that window.
+
+```yaml
+arbiter:
+  limits:
+    requests-per-minute: 120
+    daily-spend-usd: 25.00
+    tenants:
+      batch-jobs: {requests-per-minute: 600, daily-spend-usd: 200.00}
+```
+
+Errors use the OpenAI shape, `{"error":{"message","type","code"}}`, so SDKs show the reason (for example `insufficient_quota` / `budget_exceeded` for 402 and `rate_limit_error` for 429).
 
 ## Cost ledger and usage reporting
 

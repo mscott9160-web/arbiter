@@ -40,11 +40,15 @@ import static org.mockito.Mockito.when;
         "arbiter.ledger.enabled=true",
         "arbiter.ledger.flush-interval=1h",
         "arbiter.auth.enabled=true",
-        "arbiter.auth.api-keys=acme:acme-key-0123456789abcdefghij,globex:globex-key-0123456789abcdefgh"
+        "arbiter.auth.api-keys=acme:acme-key-0123456789abcdefghij,globex:globex-key-0123456789abcdefgh,"
+                + "capped:capped-key-0123456789abcdefgh",
+        "arbiter.limits.tenants.capped.daily-spend-usd=0.000001",
+        "arbiter.limits.spend-check-interval=0s"
 })
 class LedgerPostgresTest {
     private static final String ACME = "acme-key-0123456789abcdefghij";
     private static final String GLOBEX = "globex-key-0123456789abcdefgh";
+    private static final String CAPPED = "capped-key-0123456789abcdefgh";
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) throws IOException {
@@ -94,9 +98,10 @@ class LedgerPostgresTest {
 
     @BeforeEach
     void reset() {
-        jdbc.update("DELETE FROM request_events WHERE tenant_id IN ('acme', 'globex')");
+        jdbc.update("DELETE FROM request_events WHERE tenant_id IN ('acme', 'globex', 'capped')");
         exactCache.invalidateTenant("acme");
         exactCache.invalidateTenant("globex");
+        exactCache.invalidateTenant("capped");
         when(classifierClient.classify(anyString()))
                 .thenReturn(new ClassificationResult(0.1, "general", "it", false, false));
     }
@@ -135,6 +140,22 @@ class LedgerPostgresTest {
         assertThat(report.path("groups").path(0).path("key").asText()).isEqualTo("small");
 
         assertThat(usage(GLOBEX, "none").path("totals").path("requests").asLong()).isEqualTo(1);
+    }
+
+    @Test
+    void dailySpendCapStopsATenantOnceTheLedgerShowsItWasReached() {
+        assertThat(chat(CAPPED, "first paid request", UUID.randomUUID().toString()).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        writer.flushNow();
+        var blocked = chat(CAPPED, "second paid request", UUID.randomUUID().toString());
+        assertThat(blocked.getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED);
+        assertThat(blocked.getBody()).contains("daily spend cap");
+        // A cache hit costs nothing, so it is still served.
+        assertThat(chat(CAPPED, "first paid request", UUID.randomUUID().toString()).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        // Other tenants are unaffected.
+        assertThat(chat(ACME, "acme is fine", UUID.randomUUID().toString()).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
     }
 
     @Test

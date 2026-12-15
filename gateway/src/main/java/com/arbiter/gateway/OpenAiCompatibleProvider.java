@@ -1,16 +1,19 @@
 package com.arbiter.gateway;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import reactor.core.publisher.Flux;
 
 /**
  * Adapter for the OpenAI Chat Completions wire format. Works with OpenAI and any
  * compatible server (Ollama, vLLM, Groq, OpenRouter, Together, Gemini's compatible
- * endpoint) by changing {@code base-url}.
+ * endpoint) by changing {@code base-url}. The client's request is forwarded close to
+ * verbatim: messages keep their content parts, tool calls and tool results, and every
+ * extra field (tools, tool_choice, response_format, stop, top_p, seed, ...) passes through.
  */
 final class OpenAiCompatibleProvider extends HttpProviderSupport {
     static final String DEFAULT_BASE_URL = "https://api.openai.com/v1";
@@ -32,13 +35,17 @@ final class OpenAiCompatibleProvider extends HttpProviderSupport {
     public ProviderCompletion complete(ChatCompletionRequest request, String model) {
         var response = postJson("/chat/completions", body(request, model, false));
         var choice = response.path("choices").path(0);
+        var message = choice.path("message");
         var usage = response.path("usage");
+        var content = message.path("content");
+        var toolCalls = message.path("tool_calls");
         return new ProviderCompletion(
                 response.path("model").asText(model),
-                choice.path("message").path("content").asText(""),
+                content.isTextual() ? content.asText() : null,
                 intOrZero(usage.path("prompt_tokens")),
                 intOrZero(usage.path("completion_tokens")),
-                choice.path("finish_reason").asText("stop"));
+                choice.path("finish_reason").asText("stop"),
+                toolCalls.isArray() && !toolCalls.isEmpty() ? toolCalls : null);
     }
 
     @Override
@@ -55,23 +62,31 @@ final class OpenAiCompatibleProvider extends HttpProviderSupport {
                                 name + " stream error: " + node.path("error").path("message").asText(), null));
                         return;
                     }
-                    var text = node.path("choices").path(0).path("delta").path("content");
+                    var choice = node.path("choices").path(0);
+                    var delta = choice.path("delta");
+                    var text = delta.path("content");
+                    var toolCalls = delta.path("tool_calls");
+                    var finish = choice.path("finish_reason");
                     var usage = node.path("usage");
-                    Integer prompt = usage.isObject() ? intOrZero(usage.path("prompt_tokens")) : null;
-                    Integer completion = usage.isObject() ? intOrZero(usage.path("completion_tokens")) : null;
-                    var chunk = new StreamChunk(text.isTextual() ? text.asText() : null, prompt, completion);
-                    if (chunk.hasText() || prompt != null) {
+                    var chunk = new StreamChunk(
+                            text.isTextual() ? text.asText() : null,
+                            usage.isObject() ? intOrZero(usage.path("prompt_tokens")) : null,
+                            usage.isObject() ? intOrZero(usage.path("completion_tokens")) : null,
+                            toolCalls.isArray() && !toolCalls.isEmpty() ? toolCalls : null,
+                            finish.isTextual() ? finish.asText() : null);
+                    if (chunk.hasDelta() || chunk.promptTokens() != null || chunk.finishReason() != null) {
                         sink.next(chunk);
                     }
                 });
     }
 
-    private Map<String, Object> body(ChatCompletionRequest request, String model, boolean stream) {
-        var body = new LinkedHashMap<String, Object>();
+    ObjectNode body(ChatCompletionRequest request, String model, boolean stream) {
+        var body = request.extras().deepCopy();
         body.put("model", model);
-        body.put("messages", request.messages().stream()
-                .map(message -> Map.of("role", message.role(), "content", message.content()))
-                .toList());
+        var messages = body.putArray("messages");
+        for (var message : request.messages()) {
+            messages.add(toWire(message));
+        }
         if (request.temperature() != null) {
             body.put("temperature", request.temperature());
         }
@@ -80,8 +95,32 @@ final class OpenAiCompatibleProvider extends HttpProviderSupport {
         }
         body.put("stream", stream);
         if (stream && streamUsage) {
-            body.put("stream_options", Map.of("include_usage", true));
+            body.putObject("stream_options").put("include_usage", true);
         }
         return body;
+    }
+
+    private ObjectNode toWire(ChatCompletionRequest.Message message) {
+        var node = json.createObjectNode();
+        node.put("role", message.role());
+        if (message.content() == null) {
+            node.putNull("content");
+        } else {
+            node.set("content", message.content());
+        }
+        if (message.toolCallId() != null) {
+            node.put("tool_call_id", message.toolCallId());
+        }
+        if (message.name() != null) {
+            node.put("name", message.name());
+        }
+        if (message.toolCalls() != null) {
+            node.set("tool_calls", message.toolCalls());
+        }
+        return node;
+    }
+
+    static boolean isEmpty(JsonNode node) {
+        return node == null || node.isNull() || node.isMissingNode();
     }
 }

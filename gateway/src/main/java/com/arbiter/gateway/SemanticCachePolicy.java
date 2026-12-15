@@ -17,8 +17,16 @@ public final class SemanticCachePolicy {
         if (request.temperature() != null && request.temperature() > 0.3) {
             return new Decision(false, "temperature-above-threshold");
         }
-        if (request.toolCalls() != null && !request.toolCalls().isEmpty()) {
+        if ((request.toolCalls() != null && !request.toolCalls().isEmpty()) || request.usesTools()) {
             return new Decision(false, "tool-calls-present");
+        }
+        if (request.messages().stream().anyMatch(ChatCompletionRequest.Message::hasImage)) {
+            // The semantic key is built from text only; two different images would collide.
+            return new Decision(false, "image-content-present");
+        }
+        if (!request.extras().isEmpty()) {
+            // response_format, stop, seed and similar change the answer but not the embedding.
+            return new Decision(false, "output-shaping-parameters-present");
         }
         if ("code_execution".equals(classification.taskClass())) {
             return new Decision(false, "task-class-code-execution");
@@ -27,7 +35,7 @@ public final class SemanticCachePolicy {
             return new Decision(false, "task-class-math");
         }
         var prompt = request.messages().stream()
-                .map(ChatCompletionRequest.Message::content)
+                .map(ChatCompletionRequest.Message::text)
                 .reduce((left, right) -> left + " " + right)
                 .orElse("");
         if (TIME_SENSITIVE.matcher(prompt).find()) {
