@@ -1,4 +1,4 @@
-.PHONY: smoke gateway-test gateway-pgvector classifier-test cache-eval dev up down
+.PHONY: eval-classifier eval-dry-run smoke gateway-test gateway-pgvector classifier-test cache-eval dev up down
 
 smoke:
 	python scripts/smoke.py
@@ -28,3 +28,9 @@ up:
 
 down:
 	docker compose down
+
+eval-classifier:
+	python eval/routing/run_eval.py --classifier-only
+
+eval-dry-run:
+	python eval/routing/run_eval.py --dry-run --out /tmp/arbiter-eval

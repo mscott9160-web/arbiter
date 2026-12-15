@@ -42,6 +42,8 @@ rates:
     retrieved: 2026-12-14
 EOF
 
+fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
+
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then docker compose logs --no-color --tail 80 || true; fi
@@ -51,10 +53,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker compose up -d --build --wait --wait-timeout 240
+# Maven Central sometimes rate-limits shared CI runners (HTTP 429) during the image
+# build; retry the build with backoff before starting the stack.
+for attempt in 1 2 3; do
+  if docker compose build; then break; fi
+  if [ "$attempt" -eq 3 ]; then fail "image build failed after 3 attempts"; fi
+  echo "image build failed (attempt ${attempt}); retrying in $((attempt * 30))s"
+  sleep $((attempt * 30))
+done
+docker compose up -d --wait --wait-timeout 240
 
 GATEWAY="http://127.0.0.1:${ARBITER_PORT}"
-fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "${GATEWAY}/v1/chat/completions" \
   -H 'content-type: application/json' -d '{"model":"auto","messages":[{"role":"user","content":"hi"}]}')

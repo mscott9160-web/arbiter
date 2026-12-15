@@ -37,3 +37,6 @@
 - 2026-12-14: Enforce x_arbiter.max_cost_usd before calling providers: skip targets whose worst-case cost could exceed it (or that are unpriced), cap max_tokens to fit, and return 402 when nothing fits.
 - 2026-12-14: Per-tenant rate limits (429 + Retry-After) and daily spend caps (402) from the ledger, with per-tenant overrides.
 - 2026-12-14: Errors now use the OpenAI error shape with the real reason and keep headers such as Retry-After; previously clients saw a generic body with no message.
+- 2026-12-15: Added the routing-quality harness (eval/routing): 48 labeled prompts, per-tier answers through the gateway, a judge with randomized answer order, verified-rate costing, offline threshold simulation, and a recommendation for the cheapest thresholds meeting a quality target.
+- 2026-12-15: Responses carry x-arbiter-route-up (the classifier's recommendation, even when the client chose a tier).
+- 2026-12-15: Finding: the heuristic classifier does not separate prompt difficulty (hard over easy ranking 0.66; every hard prompt scores below the default medium threshold).

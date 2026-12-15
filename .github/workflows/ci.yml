@@ -46,6 +46,11 @@ jobs:
         run: |
           python scripts/contract_check.py
           python scripts/smoke.py
+      - name: Routing eval harness (analysis tests and offline dry run)
+        run: |
+          python -m pip install pyyaml
+          python -m pytest eval/routing/test_analyze.py
+          python eval/routing/run_eval.py --dry-run --out /tmp/arbiter-eval
 
   compose-smoke:
     runs-on: ubuntu-latest

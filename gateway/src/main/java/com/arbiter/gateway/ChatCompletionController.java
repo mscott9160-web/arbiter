@@ -295,6 +295,8 @@ public class ChatCompletionController {
         headers.set("x-arbiter-task-class", classification.taskClass());
         headers.set("x-arbiter-classifier-version", classification.classifierVersion());
         headers.set("x-arbiter-escalated", Boolean.toString(plan.escalated()));
+        // The classifier's own recommendation, even when the client chose a tier directly.
+        headers.set("x-arbiter-route-up", Boolean.toString(classification.routeUp()));
         headers.set("x-arbiter-cost-usd", "unpriced");
         headers.set("x-arbiter-baseline-cost-usd", "unpriced");
         return headers;
