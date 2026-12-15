@@ -71,3 +71,14 @@ def test_classifier_separation_reports_ranking_and_threshold_gap():
     assert sep["ranking"]["hard_over_easy"] == 0.75
     assert sep["by_difficulty"]["hard"]["max"] == 0.3
     assert any("sends all of them to the small tier" in line for line in separation_markdown(results, (0.35, 0.6)))
+
+
+def test_learned_route_up_is_recomputed_per_threshold():
+    from analyze import route_tier
+
+    learned = {"complexity": 0.31, "route_up": True, "route_up_margin": 0.05}
+    assert route_tier(learned, 0.35, 0.60) == "medium"   # just below 0.35: bumped
+    assert route_tier(learned, 0.30, 0.60) == "medium"   # now above the threshold: no bump needed
+    assert route_tier(learned, 0.45, 0.60) == "small"    # far below: recorded flag must not apply
+    heuristic = {"complexity": 0.31, "route_up": True}
+    assert route_tier(heuristic, 0.45, 0.60) == "medium"  # fixed band: recorded flag kept

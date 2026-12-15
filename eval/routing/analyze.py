@@ -32,6 +32,23 @@ def tier_for(complexity: float, route_up: bool, medium_threshold: float, large_t
     return TIERS[index]
 
 
+def route_up_for(result: dict[str, Any], medium_threshold: float, large_threshold: float) -> bool:
+    """The learned classifier routes up when a score sits just below a threshold, so its
+    flag must be recomputed for each candidate pair. Results record that with
+    ``route_up_margin``; results without it (the heuristic's fixed band) keep the
+    recorded flag."""
+    margin = result.get("route_up_margin")
+    if margin is None:
+        return bool(result.get("route_up", False))
+    score = result["complexity"]
+    return any(t - margin <= score < t for t in (medium_threshold, large_threshold))
+
+
+def route_tier(result: dict[str, Any], medium_threshold: float, large_threshold: float) -> str:
+    return tier_for(result["complexity"], route_up_for(result, medium_threshold, large_threshold),
+                    medium_threshold, large_threshold)
+
+
 def acceptable(result: dict[str, Any], tier: str) -> bool:
     answer = result["tiers"].get(tier) or {}
     if answer.get("error"):
@@ -90,7 +107,7 @@ def evaluate(results: list[dict[str, Any]], medium_threshold: float, large_thres
     unpriced = 0
     counts = {tier: 0 for tier in TIERS}
     for result in results:
-        tier = tier_for(result["complexity"], result.get("route_up", False), medium_threshold, large_threshold)
+        tier = route_tier(result, medium_threshold, large_threshold)
         counts[tier] += 1
         if acceptable(result, tier):
             good += 1
@@ -255,11 +272,11 @@ def report(
         lines.append(f"| {tier} | " + " | ".join(f"{table.get(label, 0) * 100:.0f}%" for label in labels) + " |")
     lines.append("")
 
-    misses = [r for r in results if not acceptable(r, tier_for(r["complexity"], r.get("route_up", False), *current))]
+    misses = [r for r in results if not acceptable(r, route_tier(r, *current))]
     if misses:
         lines += ["## Prompts the current config routes to a tier that fell short", ""]
         for result in misses:
-            tier = tier_for(result["complexity"], result.get("route_up", False), *current)
+            tier = route_tier(result, *current)
             reason = ((result["tiers"].get(tier) or {}).get("judge") or {}).get("reason") \
                 or (result["tiers"].get(tier) or {}).get("error") or ""
             lines.append(f"- `{result['id']}` (complexity {result['complexity']:.2f} → {tier}): {reason}")

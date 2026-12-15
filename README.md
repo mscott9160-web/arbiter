@@ -61,7 +61,7 @@ The repository currently contains the first contract slice:
 - SSE token streaming with TTFT and total-latency metrics
 - Typed token cost calculator with fail-closed unknown-model behavior
 - Asynchronous batched ledger writer with retry and store-owned idempotency
-- Python FastAPI classifier sidecar with a versioned heuristic cascade
+- Python FastAPI classifier sidecar with a small learned complexity model (no ML runtime) and a heuristic fallback
 - Exact SHA-256 cache semantics with tenant namespaces and cache directives
 - Semantic-cache deny-list with auditable reasons
 - Opt-in cosine semantic-cache adapter with deterministic demo embeddings
@@ -163,7 +163,7 @@ The current gateway slice verifies local requests through the fake provider. Str
 
 The cost calculator accepts versioned pricing rates at runtime, accounts for cached prompt tokens separately, and rejects unknown models. Its test fixture uses synthetic rates only; no synthetic rates are committed as production pricing.
 
-The classifier sidecar is in `classifier-svc/`. Run its tests with `python -m pytest -q classifier-svc/tests`; the current heuristic baseline exposes `/classify` and routes uncertainty-band scores upward. ONNX model training and capability-gap labels are intentionally still pending.
+The classifier sidecar is in `classifier-svc/`. Run its tests with `python -m pytest -q classifier-svc/tests`. By default it scores prompts with a small learned model (ridge regression over words, phrases and structural signals, shipped as a 16 KB JSON file and scored in plain Python), and flags scores just below a tier threshold as `route_up` so the gateway pays for the next tier when it is unsure. On the held-out routing eval set it ranks a hard prompt above an easy one 99% of the time (the old heuristic: 66%) and sends no hard prompt to the small tier. See `classifier-svc/README.md` for how it is trained and its limits; `ARBITER_CLASSIFIER_MODE=heuristic` restores the old scorer.
 
 The gateway calls the classifier at `ARBITER_CLASSIFIER_URL` (default `http://localhost:8001`). Classification metadata is copied into response headers. If the sidecar is unavailable, the gateway returns `503` rather than inventing a complexity score.
 
