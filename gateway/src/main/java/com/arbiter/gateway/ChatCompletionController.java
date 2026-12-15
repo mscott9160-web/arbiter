@@ -4,6 +4,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -35,11 +40,14 @@ public class ChatCompletionController {
     private final ExactCache exactCache;
     private final SemanticCachePolicy semanticCachePolicy;
     private final Optional<SemanticCache> semanticCache;
+    private final ObjectMapper json;
 
     public ChatCompletionController(
             ModelRouter router, RoutedCompletionService completions, LedgerRecorder ledger,
             ClassifierClient classifierClient,
-            ExactCache exactCache, SemanticCachePolicy semanticCachePolicy, Optional<SemanticCache> semanticCache) {
+            ExactCache exactCache, SemanticCachePolicy semanticCachePolicy, Optional<SemanticCache> semanticCache,
+            ObjectMapper json) {
+        this.json = json;
         this.router = router;
         this.completions = completions;
         this.ledger = ledger;
@@ -51,13 +59,31 @@ public class ChatCompletionController {
 
     @PostMapping("/v1/chat/completions")
     public Mono<ResponseEntity<?>> create(
-            @RequestBody ChatCompletionRequest body,
+            @RequestBody ObjectNode raw,
             @RequestHeader(value = "x-arbiter-request-id", required = false) String suppliedRequestId,
             ServerWebExchange exchange) {
         String authenticatedTenant = exchange.getAttribute(ApiKeyAuthFilter.TENANT_ATTRIBUTE);
         // Classifier, cache, and provider calls block; keep them off the Netty event loop.
-        return Mono.<ResponseEntity<?>>fromCallable(() -> handle(body, suppliedRequestId, authenticatedTenant))
+        return Mono.<ResponseEntity<?>>fromCallable(
+                        () -> handle(toRequest(raw), suppliedRequestId, authenticatedTenant))
                 .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    /** Typed view of the fields the gateway uses, plus every other field kept verbatim. */
+    ChatCompletionRequest toRequest(ObjectNode raw) {
+        ChatCompletionRequest typed;
+        try {
+            typed = json.treeToValue(raw, ChatCompletionRequest.class);
+        } catch (JsonProcessingException error) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "invalid request: " + error.getOriginalMessage());
+        } catch (IllegalArgumentException error) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid request: " + error.getMessage());
+        }
+        var extras = raw.deepCopy();
+        extras.remove(ChatCompletionRequest.TYPED_FIELDS);
+        return new ChatCompletionRequest(typed.model(), typed.messages(), typed.stream(), typed.arbiter(),
+                typed.temperature(), typed.toolCalls(), typed.maxTokens(), extras);
     }
 
     private ResponseEntity<?> handle(
@@ -100,7 +126,8 @@ public class ChatCompletionController {
                 "chat.completion",
                 requestId,
                 completion.model(),
-                List.of(new Choice(0, new Message("assistant", completion.content()), completion.finishReason())),
+                List.of(new Choice(0, new Message("assistant", completion.content(), completion.toolCalls()),
+                        completion.finishReason())),
                 new Usage(completion.promptTokens(), completion.completionTokens(),
                         completion.promptTokens() + completion.completionTokens()));
         if (cacheable) {
@@ -144,6 +171,7 @@ public class ChatCompletionController {
         var firstTokenAt = new long[] {0L};
         var sentRole = new boolean[] {false};
         var usage = new Integer[] {null, null};
+        var finishReason = new String[] {null};
         var chosen = new AtomicReference<ModelRouter.Target>(plan.targets().get(0));
         var chunks = completions.stream(request, plan, chosen)
                 .<String>handle((chunk, sink) -> {
@@ -153,18 +181,27 @@ public class ChatCompletionController {
                     if (chunk.completionTokens() != null) {
                         usage[1] = chunk.completionTokens();
                     }
-                    if (!chunk.hasText()) {
+                    if (chunk.finishReason() != null) {
+                        finishReason[0] = chunk.finishReason();
+                    }
+                    if (!chunk.hasDelta()) {
                         return;
                     }
                     if (firstTokenAt[0] == 0L) {
                         firstTokenAt[0] = System.nanoTime();
                     }
-                    var role = sentRole[0] ? "" : "\"role\":\"assistant\",";
-                    sentRole[0] = true;
-                    sink.next("{\"id\":\"" + requestId
-                            + "\",\"object\":\"chat.completion.chunk\",\"model\":\"" + escapeJson(chosen.get().model())
-                            + "\",\"choices\":[{\"index\":0,\"delta\":{" + role
-                            + "\"content\":\"" + escapeJson(chunk.text()) + "\"},\"finish_reason\":null}]}");
+                    var delta = json.createObjectNode();
+                    if (!sentRole[0]) {
+                        delta.put("role", "assistant");
+                        sentRole[0] = true;
+                    }
+                    if (chunk.hasText()) {
+                        delta.put("content", chunk.text());
+                    }
+                    if (chunk.hasToolCalls()) {
+                        delta.set("tool_calls", chunk.toolCalls());
+                    }
+                    sink.next(write(chunkEnvelope(requestId, chosen.get().model(), delta, null)));
                 })
                 .concatWith(Flux.defer(() -> {
                     var endedAt = System.nanoTime();
@@ -176,16 +213,19 @@ public class ChatCompletionController {
                     ledger.record(new LedgerRecorder.Entry(requestId, tenantId, request.model(), plan,
                             classification, served.toString(), failed, "bypass", true,
                             usage[0] == null ? 0 : usage[0], usage[1] == null ? 0 : usage[1], total, ttft));
+                    var metrics = json.createObjectNode();
+                    var body = metrics.putObject("arbiter_metrics");
+                    body.put("ttft_ms", ttft);
+                    body.put("total_ms", total);
+                    body.put("provider", served.provider());
+                    body.put("model", served.model());
+                    body.set("prompt_tokens", usage[0] == null ? json.nullNode() : json.getNodeFactory().numberNode(usage[0]));
+                    body.set("completion_tokens", usage[1] == null ? json.nullNode()
+                            : json.getNodeFactory().numberNode(usage[1]));
                     return Flux.just(
-                            "{\"id\":\"" + requestId + "\",\"object\":\"chat.completion.chunk\",\"model\":\""
-                                    + escapeJson(chosen.get().model())
-                                    + "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
-                            "{\"arbiter_metrics\":{\"ttft_ms\":" + ttft
-                                    + ",\"total_ms\":" + total
-                                    + ",\"provider\":\"" + escapeJson(chosen.get().provider())
-                                    + "\",\"model\":\"" + escapeJson(chosen.get().model())
-                                    + "\",\"prompt_tokens\":" + usage[0]
-                                    + ",\"completion_tokens\":" + usage[1] + "}}",
+                            write(chunkEnvelope(requestId, served.model(), json.createObjectNode(),
+                                    finishReason[0] == null ? "stop" : finishReason[0])),
+                            write(metrics),
                             "[DONE]");
                 }))
                 .onErrorResume(error -> {
@@ -201,6 +241,30 @@ public class ChatCompletionController {
         headers.setContentType(MediaType.TEXT_EVENT_STREAM);
         headers.set("x-arbiter-stream-metrics", "final-event");
         return new ResponseEntity<>(chunks, headers, HttpStatus.OK);
+    }
+
+    private ObjectNode chunkEnvelope(String requestId, String model, ObjectNode delta, String finishReason) {
+        var chunk = json.createObjectNode();
+        chunk.put("id", requestId);
+        chunk.put("object", "chat.completion.chunk");
+        chunk.put("model", model);
+        var choice = chunk.putArray("choices").addObject();
+        choice.put("index", 0);
+        choice.set("delta", delta);
+        if (finishReason == null) {
+            choice.putNull("finish_reason");
+        } else {
+            choice.put("finish_reason", finishReason);
+        }
+        return chunk;
+    }
+
+    private String write(JsonNode node) {
+        try {
+            return json.writeValueAsString(node);
+        } catch (JsonProcessingException error) {
+            throw new IllegalStateException("cannot encode stream chunk", error);
+        }
     }
 
         private HttpHeaders arbiterHeaders(
@@ -248,8 +312,8 @@ public class ChatCompletionController {
         return request.messages().stream()
                 .filter(message -> "user".equals(message.role()))
                 .reduce((first, second) -> second)
-                .map(ChatCompletionRequest.Message::content)
-                .orElse(request.messages().get(request.messages().size() - 1).content());
+                .map(ChatCompletionRequest.Message::text)
+                .orElse(request.messages().get(request.messages().size() - 1).text());
     }
 
     private void recordCacheHit(String requestId, String tenantId, ChatCompletionRequest request,
@@ -306,10 +370,26 @@ public class ChatCompletionController {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "model and messages are required");
         }
         for (var message : request.messages()) {
-            if (message == null || message.role() == null || message.content() == null
-                    || !List.of("system", "user", "assistant", "tool").contains(message.role())) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid message");
+            if (message == null || message.role() == null
+                    || !List.of("system", "developer", "user", "assistant", "tool").contains(message.role())) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "invalid message role");
             }
+            var content = message.content();
+            if (content != null && !content.isTextual() && !content.isArray()) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "message content must be a string or an array of content parts");
+            }
+            if (content == null && !("assistant".equals(message.role()) && message.toolCalls() != null)) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "message content is required unless an assistant message carries tool_calls");
+            }
+            if ("tool".equals(message.role()) && (message.toolCallId() == null || message.toolCallId().isBlank())) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "tool messages need tool_call_id");
+            }
+        }
+        var n = request.extras().get("n");
+        if (n != null && !n.isNull() && n.asInt(1) != 1) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "n must be 1 (one choice per request)");
         }
         var cacheMode = request.arbiter().cache();
         if (cacheMode != null && !List.of("allow", "bypass", "refresh").contains(cacheMode)) {
@@ -328,7 +408,13 @@ public class ChatCompletionController {
     public record Choice(int index, Message message, String finish_reason) {
     }
 
-    public record Message(String role, String content) {
+    public record Message(
+            String role,
+            String content,
+            @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode tool_calls) {
+        public Message(String role, String content) {
+            this(role, content, null);
+        }
     }
 
     public record Usage(
