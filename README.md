@@ -103,6 +103,23 @@ client = OpenAI(base_url="http://localhost:8080/v1", api_key="<your arbiter key>
 reply = client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "hi"}])
 ```
 
+## Budgets and limits
+
+- **Per-request budget:** `x_arbiter.max_cost_usd` is a hard ceiling checked before any provider is called. For each target, the gateway prices a deliberately high estimate of the prompt (about bytes / 3, plus a fixed allowance per image) plus the output cap at that target's verified rate. Targets that could exceed the budget, or that have no verified price, are skipped. If the request sets no `max_tokens`, the gateway sets the largest value that fits (at most 4096). If no target fits, the response is `402` and nothing is spent. Cache hits are free and always allowed.
+- **Rate limit:** `arbiter.limits.requests-per-minute` per tenant, with optional per-tenant overrides; `429` with `Retry-After`. Each gateway replica enforces its own bucket.
+- **Daily spend cap:** `arbiter.limits.daily-spend-usd` per tenant (UTC day, priced cost from the ledger); `402` once reached. It reads the ledger every `spend-check-interval` (default 15s), so it can overshoot by what is spent within that window.
+
+```yaml
+arbiter:
+  limits:
+    requests-per-minute: 120
+    daily-spend-usd: 25.00
+    tenants:
+      batch-jobs: {requests-per-minute: 600, daily-spend-usd: 200.00}
+```
+
+Errors use the OpenAI shape, `{"error":{"message","type","code"}}`, so SDKs show the reason (for example `insufficient_quota` / `budget_exceeded` for 402 and `rate_limit_error` for 429).
+
 ## Cost ledger and usage reporting
 
 Every served request (including cache hits and streams) is written to the `request_events` ledger in Postgres. Writes are batched off the request path through a bounded queue, so a database outage never slows or fails client requests; if the queue fills, events are dropped and logged. Flyway applies `ledger/migrations` at startup, so the gateway fails fast if Postgres (with pgvector) is unreachable. Set `ARBITER_LEDGER_ENABLED=false` to run without a database.

@@ -22,6 +22,24 @@ public class ArbiterProperties {
     private Auth auth = new Auth();
     private Ledger ledger = new Ledger();
     private Pricing pricing = new Pricing();
+    private Limits limits = new Limits();
+    private Budget budget = new Budget();
+
+    public Limits getLimits() {
+        return limits;
+    }
+
+    public void setLimits(Limits limits) {
+        this.limits = limits;
+    }
+
+    public Budget getBudget() {
+        return budget;
+    }
+
+    public void setBudget(Budget budget) {
+        this.budget = budget;
+    }
 
     public Ledger getLedger() {
         return ledger;
@@ -249,6 +267,104 @@ public class ArbiterProperties {
 
         public void setFile(String file) {
             this.file = file;
+        }
+    }
+
+    /** Per-tenant guardrails. Zero disables a limit. Tenant entries override the defaults. */
+    public static class Limits {
+        private int requestsPerMinute = 0;
+        private java.math.BigDecimal dailySpendUsd = java.math.BigDecimal.ZERO;
+        private Map<String, TenantLimits> tenants = new LinkedHashMap<>();
+        /** How long a tenant's ledger spend total is reused before it is read again. */
+        private Duration spendCheckInterval = Duration.ofSeconds(15);
+
+        public Duration getSpendCheckInterval() {
+            return spendCheckInterval;
+        }
+
+        public void setSpendCheckInterval(Duration spendCheckInterval) {
+            this.spendCheckInterval = spendCheckInterval;
+        }
+
+        public int getRequestsPerMinute() {
+            return requestsPerMinute;
+        }
+
+        public void setRequestsPerMinute(int requestsPerMinute) {
+            this.requestsPerMinute = requestsPerMinute;
+        }
+
+        public java.math.BigDecimal getDailySpendUsd() {
+            return dailySpendUsd;
+        }
+
+        public void setDailySpendUsd(java.math.BigDecimal dailySpendUsd) {
+            this.dailySpendUsd = dailySpendUsd;
+        }
+
+        public Map<String, TenantLimits> getTenants() {
+            return tenants;
+        }
+
+        public void setTenants(Map<String, TenantLimits> tenants) {
+            this.tenants = tenants;
+        }
+
+        int requestsPerMinuteFor(String tenant) {
+            var override = tenants.get(tenant);
+            return override != null && override.getRequestsPerMinute() != null
+                    ? override.getRequestsPerMinute() : requestsPerMinute;
+        }
+
+        java.math.BigDecimal dailySpendUsdFor(String tenant) {
+            var override = tenants.get(tenant);
+            return override != null && override.getDailySpendUsd() != null
+                    ? override.getDailySpendUsd() : dailySpendUsd;
+        }
+    }
+
+    public static class TenantLimits {
+        private Integer requestsPerMinute;
+        private java.math.BigDecimal dailySpendUsd;
+
+        public Integer getRequestsPerMinute() {
+            return requestsPerMinute;
+        }
+
+        public void setRequestsPerMinute(Integer requestsPerMinute) {
+            this.requestsPerMinute = requestsPerMinute;
+        }
+
+        public java.math.BigDecimal getDailySpendUsd() {
+            return dailySpendUsd;
+        }
+
+        public void setDailySpendUsd(java.math.BigDecimal dailySpendUsd) {
+            this.dailySpendUsd = dailySpendUsd;
+        }
+    }
+
+    /** How x_arbiter.max_cost_usd is enforced before a request is sent. */
+    public static class Budget {
+        /** Output cap used when the client sets none and a budget applies. */
+        private int defaultMaxOutputTokens = 4096;
+        /** Conservative prompt-token allowance per image part. */
+        private int imageTokenAllowance = 2000;
+
+        public int getDefaultMaxOutputTokens() {
+            return defaultMaxOutputTokens;
+        }
+
+        public void setDefaultMaxOutputTokens(int defaultMaxOutputTokens) {
+            this.defaultMaxOutputTokens = defaultMaxOutputTokens;
+        }
+
+        public int getImageTokenAllowance() {
+            return imageTokenAllowance;
+        }
+
+        public void setImageTokenAllowance(int imageTokenAllowance) {
+            this.imageTokenAllowance = imageTokenAllowance;
         }
     }
 }
